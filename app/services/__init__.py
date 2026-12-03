@@ -1,0 +1,31 @@
+from app.services import (
+    admin_service,
+    audit_service,
+    auto_attach_service,
+    catalogue_service,
+    health_service,
+    media_service,
+    movie_admin_service,
+    movie_detection_service,
+    movie_request_service,
+    pending_approval_service,
+    pending_upload_service,
+    subscription_service,
+    user_service,
+)
+
+__all__ = [
+    "admin_service",
+    "audit_service",
+    "auto_attach_service",
+    "catalogue_service",
+    "health_service",
+    "media_service",
+    "movie_admin_service",
+    "movie_detection_service",
+    "movie_request_service",
+    "pending_approval_service",
+    "pending_upload_service",
+    "subscription_service",
+    "user_service",
+]

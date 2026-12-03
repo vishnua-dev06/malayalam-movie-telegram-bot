@@ -1,0 +1,89 @@
+"""Rate-limited Telegram API session with automatic flood-control retries."""
+
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+from typing import Any
+
+from aiogram import Bot
+from aiogram.client.session.aiohttp import AiohttpSession
+from aiogram.exceptions import TelegramRetryAfter
+from aiogram.methods import GetUpdates, TelegramMethod
+
+from app.core.logging import get_logger
+
+logger = get_logger(__name__)
+
+
+class RateLimitedAiohttpSession(AiohttpSession):
+    """Pace outgoing Bot API calls and respect Telegram's RetryAfter response."""
+
+    def __init__(
+        self,
+        *,
+        requests_per_second: float = 20.0,
+        max_retry_after_retries: int = 3,
+    ) -> None:
+        super().__init__()
+        self._request_interval = 1.0 / max(1.0, requests_per_second)
+        self._max_retry_after_retries = max(0, max_retry_after_retries)
+        self._pace_lock = asyncio.Lock()
+        self._next_request_at = 0.0
+        self._blocked_until = 0.0
+
+    async def _wait_for_request_slot(self) -> None:
+        # Keep slot allocation atomic while allowing requests themselves to run
+        # concurrently after receiving their scheduled start time.
+        async with self._pace_lock:
+            now = time.monotonic()
+            wait_until = max(self._next_request_at, self._blocked_until)
+            delay = max(0.0, wait_until - now)
+            if delay:
+                await asyncio.sleep(delay)
+            self._next_request_at = time.monotonic() + self._request_interval
+
+    async def _apply_flood_control_pause(self, retry_after: float) -> None:
+        async with self._pace_lock:
+            self._blocked_until = max(
+                self._blocked_until,
+                time.monotonic() + retry_after,
+            )
+
+    async def make_request(
+        self,
+        bot: Bot,
+        method: TelegramMethod[Any],
+        timeout: int | None = None,
+    ) -> Any:
+        # Long polling is not a user-facing outgoing request and should not use
+        # the message pacing interval.
+        if isinstance(method, GetUpdates):
+            return await super().make_request(bot, method, timeout=timeout)
+
+        retries = 0
+        while True:
+            await self._wait_for_request_slot()
+            try:
+                return await super().make_request(bot, method, timeout=timeout)
+            except TelegramRetryAfter as exc:
+                retry_after = max(0.0, float(exc.retry_after))
+                await self._apply_flood_control_pause(retry_after)
+                if retries >= self._max_retry_after_retries:
+                    logger.error(
+                        "Telegram flood control persisted after retries; method=%s retry_after=%.2fs",
+                        type(method).__name__,
+                        retry_after,
+                    )
+                    raise
+                retries += 1
+                logger.warning(
+                    "Telegram flood control; retrying method=%s attempt=%s/%s after %.2fs",
+                    type(method).__name__,
+                    retries,
+                    self._max_retry_after_retries,
+                    retry_after,
+                )
+                # Small jitter reduces synchronized retries from concurrent calls.
+                await asyncio.sleep(retry_after + random.uniform(0.05, 0.2))

@@ -1,0 +1,17 @@
+[Unit]
+Description=Malayalam Movie Bot Clone Supervisor
+After=network-online.target postgresql.service malayalam-movie-bot.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/malayalam-movie-bot
+ExecStart=/opt/malayalam-movie-bot/.venv/bin/python /opt/malayalam-movie-bot/clone_supervisor.py
+Restart=always
+RestartSec=5
+KillMode=mixed
+TimeoutStopSec=25
+
+[Install]
+WantedBy=multi-user.target
