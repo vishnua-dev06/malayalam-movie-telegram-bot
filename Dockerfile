@@ -11,5 +11,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Railway services override this as needed in their service config.
+RUN mkdir -p data/backups
+
+# Default entrypoint (Railway/Koyeb/Docker Compose can override as needed).
 CMD ["python", "bot.py"]
