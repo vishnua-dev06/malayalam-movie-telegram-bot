@@ -23,7 +23,7 @@ async def check_connection() -> bool:
             await session.execute(text("SELECT 1"))
         return True
     except Exception as exc:
-        logger.error("Database connectivity check failed: %s", type(exc).__name__)
+        logger.error("Database connectivity check failed: %s: %s", type(exc).__name__, exc)
         return False
 
 
