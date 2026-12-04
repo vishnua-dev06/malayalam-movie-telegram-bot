@@ -34,6 +34,7 @@ the app converts to the asyncpg URL it needs.
 | `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` (adjust `Postgres` to the service name) |
 | `ENVIRONMENT` | `production` |
 | `BOT_ROLE` | `controller` |
+| `CLONE_SUPERVISOR_ENABLED` | `false` (the separate supervisor service owns clone startup) |
 | `TOKEN_ENCRYPTION_KEY` | One Fernet key shared by both services; preserve it for the life of the clone-token records |
 | `STORAGE_CHANNEL_ID` | Telegram storage channel ID |
 | `MOVIE_UPLOAD_CHANNEL_ID` | Movie upload channel ID, or `0` if unused |

@@ -1,5 +1,26 @@
 # Private controller and public clone bots
 
+## Koyeb single-service setup
+
+For Koyeb, use the existing Web service with `BOT_ROLE=controller`,
+`CLONE_SUPERVISOR_ENABLED=true`, and start command `python bot.py`. The main
+bot remains the private admin/controller; the activated clone is the public
+user-facing bot. Supervision starts inside the existing service, so a separate
+Koyeb Worker is not needed. Both bot processes share that instance's CPU and
+memory. Keep the service to one instance/replica so it does not launch
+duplicate pollers.
+
+Keep the existing database URL and token encryption key configured, and apply
+migration 017 before activation. Set `CLONE_SUPERVISOR_ENABLED=false` only if
+you are running a separate clone supervisor service. Do not run both the
+embedded and separate supervisors against the same database.
+
+Configure secrets in Koyeb Variables/Secrets; this source no longer contains
+the old credentials from `info.py`. At minimum configure `BOT_TOKEN`,
+`OWNER_TELEGRAM_ID`, `STORAGE_CHANNEL_ID`, `DATABASE_URL`,
+`TOKEN_ENCRYPTION_KEY`, and `ENVIRONMENT=production`. Also set
+`BOT_ROLE=controller` and `CLONE_SUPERVISOR_ENABLED=true` for this Koyeb layout.
+
 For Railway worker deployment, follow [RAILWAY_DEPLOYMENT.md](RAILWAY_DEPLOYMENT.md).
 
 This feature keeps the private admin controller and public clone in separate

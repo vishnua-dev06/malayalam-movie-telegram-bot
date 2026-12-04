@@ -26,29 +26,11 @@ async def _active_clone_id() -> int | None:
         )).scalar_one_or_none()
 
 
-async def main() -> int:
-    try:
-        settings = get_settings()
-    except ConfigError as exc:
-        print(f"[supervisor] Configuration error: {exc}", file=sys.stderr)
-        return 1
-    setup_logging(settings.LOG_LEVEL)
+async def run_clone_supervisor(
+    stop: asyncio.Event, *, close_engine_on_exit: bool = False
+) -> None:
+    """Run supervision until stopped, sharing the host DB engine if embedded."""
     logger = get_logger("clone_supervisor")
-    init_engine(settings, pool_size=1, max_overflow=1)
-    from app.database.init_db import check_connection
-    if not await check_connection():
-        logger.critical("Cannot reach the database")
-        await close_engine()
-        return 1
-
-    stop = asyncio.Event()
-    loop = asyncio.get_running_loop()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        try:
-            loop.add_signal_handler(sig, stop.set)
-        except NotImplementedError:
-            pass
-
     child: asyncio.subprocess.Process | None = None
     child_id: int | None = None
     logger.info("Clone supervisor started")
@@ -98,8 +80,34 @@ async def main() -> int:
             except TimeoutError:
                 child.kill()
                 await child.wait()
-        await close_engine()
+        if close_engine_on_exit:
+            await close_engine()
         logger.info("Clone supervisor stopped")
+
+
+async def main() -> int:
+    try:
+        settings = get_settings()
+    except ConfigError as exc:
+        print(f"[supervisor] Configuration error: {exc}", file=sys.stderr)
+        return 1
+    setup_logging(settings.LOG_LEVEL)
+    logger = get_logger("clone_supervisor")
+    init_engine(settings, pool_size=1, max_overflow=1)
+    from app.database.init_db import check_connection
+    if not await check_connection():
+        logger.critical("Cannot reach the database")
+        await close_engine()
+        return 1
+
+    stop = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        try:
+            loop.add_signal_handler(sig, stop.set)
+        except NotImplementedError:
+            pass
+    await run_clone_supervisor(stop, close_engine_on_exit=True)
     return 0
 
 

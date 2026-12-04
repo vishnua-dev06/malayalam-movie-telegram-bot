@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     ENVIRONMENT: str = "development"  # development | production
     BOT_ROLE: str = "single"  # single | controller (public clones use --clone-id)
+    # Keep clone supervision inside the single Koyeb Web service when enabled.
+    CLONE_SUPERVISOR_ENABLED: bool = True
     TIMEZONE: str = "Asia/Kolkata"
 
     # --- Backups ---

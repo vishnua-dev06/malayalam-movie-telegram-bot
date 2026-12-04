@@ -25,6 +25,7 @@ from app.database.init_db import init_database
 from app.handlers import setup_controller_routers, setup_public_routers, setup_routers
 from app.services.broadcast_worker import run_broadcast_worker
 from app.services.fsub_worker import run_continuation_worker
+from clone_supervisor import run_clone_supervisor
 from app.services.log_channel_service import (
     enqueue_admin_log,
     initialize_log_channel,
@@ -165,6 +166,7 @@ async def main() -> int:
     broadcast_task: asyncio.Task | None = None
     log_task: asyncio.Task | None = None
     settings_task: asyncio.Task | None = None
+    clone_supervisor_task: asyncio.Task | None = None
     if not controller_only:
         continuation_shutdown = asyncio.Event()
         broadcast_shutdown = asyncio.Event()
@@ -183,6 +185,17 @@ async def main() -> int:
         shutdown_events.append(settings_shutdown)
         settings_task = asyncio.create_task(_refresh_clone_settings(bot, settings_shutdown))
         tasks.append(settings_task)
+    # A Koyeb Free deployment cannot create a separate Worker service. Keep
+    # this manager in the existing Web service instead; the clone still runs
+    # as a child process with its own Telegram polling session.
+    if not is_clone and settings.CLONE_SUPERVISOR_ENABLED:
+        clone_shutdown = asyncio.Event()
+        shutdown_events.append(clone_shutdown)
+        clone_supervisor_task = asyncio.create_task(
+            run_clone_supervisor(clone_shutdown)
+        )
+        tasks.append(clone_supervisor_task)
+        logger.info("Embedded clone supervisor enabled")
     log_shutdown = asyncio.Event()
     log_task = asyncio.create_task(run_log_channel_worker(bot, log_shutdown))
     tasks.append(log_task)
