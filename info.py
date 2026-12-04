@@ -9,7 +9,7 @@ import os
 
 DEFAULT_ENV: dict[str, str] = {
     # --- Telegram ---
-    "BOT_TOKEN": "9211347702:AAEHckjgpkupYUzUn539HvqHuTm-18H4GBU",
+    "BOT_TOKEN": "9211347702:AAFC2WfwQgmKKb8iANStgJgRLUmoMh162I4",
     "OWNER_TELEGRAM_ID": "7412083181",
     "STORAGE_CHANNEL_ID": "-1003763910569",
     # --- Database (Supabase) ---
