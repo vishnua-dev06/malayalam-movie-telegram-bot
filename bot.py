@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import sys
 
 import info  # noqa: F401 - load fallback environment variables before config
@@ -147,6 +148,9 @@ async def main() -> int:
         logger.info("Bot authenticated as @%s (id=%s)", me.username, me.id)
     except Exception as exc:
         logger.critical("Bot token rejected by Telegram: %s", type(exc).__name__)
+        if health_server is not None:
+            health_server.close()
+            await health_server.wait_closed()
         await bot.session.close()
         await close_engine()
         return 1
@@ -184,6 +188,27 @@ async def main() -> int:
     tasks.append(log_task)
     shutdown_events.append(log_shutdown)
 
+    health_server: asyncio.AbstractServer | None = None
+    if not is_clone:
+        port = int(os.environ.get("PORT", "8000"))
+        try:
+            async def _handle_health(
+                reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+            ) -> None:
+                try:
+                    await asyncio.wait_for(reader.read(1024), timeout=2.0)
+                    writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
+                    await writer.drain()
+                except Exception:
+                    pass
+                finally:
+                    writer.close()
+
+            health_server = await asyncio.start_server(_handle_health, "0.0.0.0", port)
+            logger.info("Health check server listening on port %s", port)
+        except OSError as exc:
+            logger.warning("Could not bind health check port %s: %s", port, exc)
+
     logger.info("Starting long polling")
     try:
         await dispatcher.start_polling(bot, allowed_updates=dispatcher.resolve_used_update_types())
@@ -216,6 +241,9 @@ async def main() -> int:
         await asyncio.gather(*tasks, return_exceptions=True)
         from app.handlers.channel_upload import notification_batcher
         await notification_batcher.flush_all()
+        if health_server is not None:
+            health_server.close()
+            await health_server.wait_closed()
         await bot.session.close()
         await close_engine()
         await storage.close()

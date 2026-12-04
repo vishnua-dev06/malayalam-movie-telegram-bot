@@ -13,5 +13,5 @@ COPY . .
 
 RUN mkdir -p data/backups
 
-# Default entrypoint (Railway/Koyeb/Docker Compose can override as needed).
-CMD ["python", "bot.py"]
+# Default entrypoint: apply pending migrations, then start the bot.
+CMD ["sh", "-c", "alembic upgrade head && python bot.py"]

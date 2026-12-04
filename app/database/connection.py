@@ -48,13 +48,14 @@ def build_asyncpg_connect_args(database_url: str) -> dict[str, Any]:
 
 
 def create_engine(
-    settings: Settings, *, pool_size: int = 5, max_overflow: int = 10
+    settings: Settings, *, pool_size: int = 10, max_overflow: int = 20
 ) -> AsyncEngine:
     database_url = normalize_async_database_url(settings.DATABASE_URL)
     return create_async_engine(
         database_url,
         echo=False,
-        pool_pre_ping=True,
+        pool_pre_ping=False,
+        pool_recycle=300,
         pool_size=pool_size,
         max_overflow=max_overflow,
         connect_args=build_asyncpg_connect_args(database_url),
@@ -62,7 +63,7 @@ def create_engine(
 
 
 def init_engine(
-    settings: Settings | None = None, *, pool_size: int = 5, max_overflow: int = 10
+    settings: Settings | None = None, *, pool_size: int = 10, max_overflow: int = 20
 ) -> AsyncEngine:
     """Create (or return the existing) engine and session factory."""
     global _engine, _session_factory

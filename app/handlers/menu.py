@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -74,13 +76,15 @@ async def return_to_main_menu(
 async def cmd_start(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
         return
-    await user_service.upsert_user(message.from_user)
+    _, is_adm = await asyncio.gather(
+        user_service.upsert_user(message.from_user),
+        _is_user_admin(message.from_user.id, getattr(message, "bot", None)),
+    )
 
     await state.clear()
     await state.update_data(NavigationContext().to_dict())
     await state.set_state(CatalogueStates.MAIN_MENU)
 
-    is_adm = await _is_user_admin(message.from_user.id, getattr(message, "bot", None))
     await message.answer(
         "👋 <b>Malayalam Movie Catalogue Bot</b>\n\n"
         "Welcome! Browse Malayalam Latest Movies, Malayalam Dubbed Movies, or request a movie.\n"
