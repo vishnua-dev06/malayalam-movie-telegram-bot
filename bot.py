@@ -10,6 +10,8 @@ import argparse
 import asyncio
 import sys
 
+import info  # noqa: F401 - load fallback environment variables before config
+
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode

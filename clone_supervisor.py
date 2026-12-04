@@ -6,6 +6,8 @@ import asyncio
 import signal
 import sys
 
+import info  # noqa: F401 - load fallback environment variables before config
+
 from sqlalchemy import select
 
 from app.core.config import BASE_DIR, ConfigError, get_settings
