@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import signal
 import sys
+import time
 
 import info  # noqa: F401 - load fallback environment variables before config
 
@@ -26,13 +27,41 @@ async def _active_clone_id() -> int | None:
         )).scalar_one_or_none()
 
 
+_BACKOFF_START_SECONDS = 5.0
+_BACKOFF_MAX_SECONDS = 300.0
+_HEALTHY_RUNTIME_SECONDS = 60.0
+_POLL_SECONDS = 5.0
+
+
+async def _stop_child(child: asyncio.subprocess.Process) -> None:
+    """Ask the clone to exit (SIGTERM, graceful polling stop), then force it."""
+    if child.returncode is not None:
+        return
+    child.terminate()
+    try:
+        await asyncio.wait_for(child.wait(), timeout=15)
+    except TimeoutError:
+        child.kill()
+        await child.wait()
+
+
 async def run_clone_supervisor(
     stop: asyncio.Event, *, close_engine_on_exit: bool = False
 ) -> None:
-    """Run supervision until stopped, sharing the host DB engine if embedded."""
+    """Run supervision until stopped, sharing the host DB engine if embedded.
+
+    At most one child process exists per supervisor. A child that exits while
+    its clone is still the active one is restarted with exponential backoff
+    (5 s up to 5 min), so a bad token or a crash cannot cause a hot restart
+    loop. The child receives only the database row id, never a token.
+    """
     logger = get_logger("clone_supervisor")
     child: asyncio.subprocess.Process | None = None
     child_id: int | None = None
+    started_at = 0.0
+    backoff = _BACKOFF_START_SECONDS
+    next_start_at = 0.0
+    last_failed_id: int | None = None
     logger.info("Clone supervisor started")
     try:
         while not stop.is_set():
@@ -41,24 +70,45 @@ async def run_clone_supervisor(
             except Exception:
                 logger.exception("Could not read active clone state")
                 try:
-                    await asyncio.wait_for(stop.wait(), timeout=5)
+                    await asyncio.wait_for(stop.wait(), timeout=_POLL_SECONDS)
                 except TimeoutError:
                     pass
                 continue
 
-            if child is not None and (desired_id != child_id or child.returncode is not None):
-                if child.returncode is None:
-                    child.terminate()
-                    try:
-                        await asyncio.wait_for(child.wait(), timeout=15)
-                    except TimeoutError:
-                        child.kill()
-                        await child.wait()
-                logger.info("Clone process stopped (clone_id=%s)", child_id)
-                child = None
-                child_id = None
+            if child is not None:
+                exited = child.returncode is not None
+                if exited or desired_id != child_id:
+                    runtime = time.monotonic() - started_at
+                    if not exited:
+                        await _stop_child(child)
+                    if exited and desired_id == child_id:
+                        # Still the active clone but its process ended: crash,
+                        # rejected token, or lease held elsewhere. Back off.
+                        if runtime >= _HEALTHY_RUNTIME_SECONDS or last_failed_id != child_id:
+                            backoff = _BACKOFF_START_SECONDS
+                        else:
+                            backoff = min(backoff * 2, _BACKOFF_MAX_SECONDS)
+                        last_failed_id = child_id
+                        next_start_at = time.monotonic() + backoff
+                        logger.warning(
+                            "Clone process exited (clone_id=%s, exit_code=%s, ran=%.0fs); "
+                            "restarting in %.0fs",
+                            child_id, child.returncode, runtime, backoff,
+                        )
+                    else:
+                        logger.info("Clone process stopped (clone_id=%s)", child_id)
+                        backoff = _BACKOFF_START_SECONDS
+                        next_start_at = 0.0
+                        last_failed_id = None
+                    child = None
+                    child_id = None
 
-            if desired_id is not None and child is None and not stop.is_set():
+            if (
+                desired_id is not None
+                and child is None
+                and not stop.is_set()
+                and time.monotonic() >= next_start_at
+            ):
                 child_id = desired_id
                 child = await asyncio.create_subprocess_exec(
                     sys.executable,
@@ -66,20 +116,17 @@ async def run_clone_supervisor(
                     "--clone-id",
                     str(desired_id),
                     cwd=str(BASE_DIR),
+                    stdin=asyncio.subprocess.DEVNULL,
                 )
+                started_at = time.monotonic()
                 logger.info("Started clone process (clone_id=%s, pid=%s)", child_id, child.pid)
             try:
-                await asyncio.wait_for(stop.wait(), timeout=5)
+                await asyncio.wait_for(stop.wait(), timeout=_POLL_SECONDS)
             except TimeoutError:
                 pass
     finally:
-        if child is not None and child.returncode is None:
-            child.terminate()
-            try:
-                await asyncio.wait_for(child.wait(), timeout=15)
-            except TimeoutError:
-                child.kill()
-                await child.wait()
+        if child is not None:
+            await _stop_child(child)
         if close_engine_on_exit:
             await close_engine()
         logger.info("Clone supervisor stopped")

@@ -24,6 +24,7 @@ from app.database.connection import close_engine, get_session, init_engine
 from app.database.init_db import init_database
 from app.handlers import setup_controller_routers, setup_public_routers, setup_routers
 from app.services.broadcast_worker import run_broadcast_worker
+from app.services.clone_lease import acquire_with_wait, hold_lease, new_owner_id, release
 from app.services.fsub_worker import run_continuation_worker
 from clone_supervisor import run_clone_supervisor
 from app.services.log_channel_service import (
@@ -72,7 +73,9 @@ async def _clone_settings(clone_id: int):
     from app.utils.crypto import decrypt_token
 
     base = get_settings()
-    init_engine(base)
+    # The clone is a second process on the same instance and database. Keep its
+    # pool small; it only serves one public bot's handlers and two workers.
+    init_engine(base, pool_size=3, max_overflow=2)
     async with get_session() as session:
         row = (await session.execute(
             select(BotInstance).where(
@@ -84,9 +87,15 @@ async def _clone_settings(clone_id: int):
         if row is None:
             raise RuntimeError("Requested clone is missing or inactive")
         encrypted = row.bot_token_encrypted
+        registered_bot_id = row.bot_id
     token = decrypt_token(encrypted, base.TOKEN_ENCRYPTION_KEY)
     if not token:
         raise RuntimeError("Could not decrypt the selected clone token")
+    token_bot_id = token.split(":", 1)[0]
+    if token_bot_id == base.BOT_TOKEN.split(":", 1)[0]:
+        raise RuntimeError("Clone token belongs to the main bot; refusing to poll it twice")
+    if registered_bot_id is not None and str(registered_bot_id) != token_bot_id:
+        raise RuntimeError("Stored clone token does not match its registered bot id")
     return base.model_copy(update={"BOT_TOKEN": token})
 
 
@@ -105,6 +114,9 @@ async def main() -> int:
     logger = get_logger(__name__)
     role = "clone" if args.clone_id is not None else settings.BOT_ROLE
     logger.info("Starting Malayalam Movie Catalogue Bot (role=%s, environment=%s)", role, settings.ENVIRONMENT)
+    exit_code = 0
+    # Defined up front: the startup-failure path below closes it if it exists.
+    health_server: asyncio.AbstractServer | None = None
 
     init_engine(settings)
     from app.database.init_db import check_connection
@@ -156,6 +168,19 @@ async def main() -> int:
         await close_engine()
         return 1
 
+    lease_owner: str | None = None
+    lease_bot_id = me.id
+    lease_lost = asyncio.Event()
+    if is_clone:
+        # Only one process may poll this token. An overlapping deploy or a
+        # second supervisor loses here and exits; the supervisor backs off.
+        lease_owner = new_owner_id()
+        if not await acquire_with_wait(lease_bot_id, lease_owner):
+            logger.error("Another process is already polling this clone bot; exiting")
+            await bot.session.close()
+            await close_engine()
+            return 75
+
     if not is_clone:
         await notify_admins_bot_restarted(bot)
         enqueue_admin_log(bot, "✅ <b>Bot restarted and is online.</b>")
@@ -185,6 +210,20 @@ async def main() -> int:
         shutdown_events.append(settings_shutdown)
         settings_task = asyncio.create_task(_refresh_clone_settings(bot, settings_shutdown))
         tasks.append(settings_task)
+
+        lease_shutdown = asyncio.Event()
+        shutdown_events.append(lease_shutdown)
+
+        async def _on_lease_lost() -> None:
+            lease_lost.set()
+            try:
+                await dispatcher.stop_polling()
+            except RuntimeError:
+                pass
+
+        tasks.append(asyncio.create_task(
+            hold_lease(lease_bot_id, lease_owner or "", _on_lease_lost, lease_shutdown)
+        ))
     # A Koyeb Free deployment cannot create a separate Worker service. Keep
     # this manager in the existing Web service instead; the clone still runs
     # as a child process with its own Telegram polling session.
@@ -201,7 +240,6 @@ async def main() -> int:
     tasks.append(log_task)
     shutdown_events.append(log_shutdown)
 
-    health_server: asyncio.AbstractServer | None = None
     if not is_clone:
         port = int(os.environ.get("PORT", "8000"))
         try:
@@ -229,7 +267,11 @@ async def main() -> int:
         logger.info("Polling interrupted — shutting down")
     except Exception as exc:
         logger.error("Polling failure: %s: %s", type(exc).__name__, exc)
+        if is_clone:
+            exit_code = 1
     finally:
+        if lease_lost.is_set():
+            exit_code = 75
         logger.info("Shutting down workers and bot session")
         for event in shutdown_events:
             event.set()
@@ -257,11 +299,16 @@ async def main() -> int:
         if health_server is not None:
             health_server.close()
             await health_server.wait_closed()
+        if lease_owner is not None:
+            try:
+                await release(lease_bot_id, lease_owner)
+            except Exception as exc:  # noqa: BLE001 - lease also expires by itself
+                logger.warning("Could not release clone lease (%s)", type(exc).__name__)
         await bot.session.close()
         await close_engine()
         await storage.close()
         logger.info("Shutdown complete")
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

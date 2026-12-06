@@ -257,7 +257,23 @@ async def cmd_clone_activate(message: Message, command: CommandObject) -> None:
 
     async with get_session() as session:
         ok, detail = await activate_clone(session, clone_id)
-    await message.answer(detail if ok else f"Could not activate clone: {detail}")
+    if not ok:
+        await message.answer(f"Could not activate clone: {detail}")
+        return
+    notes = [detail]
+    if settings.CLONE_SUPERVISOR_ENABLED:
+        notes.append("The clone process starts within a few seconds.")
+    else:
+        notes.append(
+            "CLONE_SUPERVISOR_ENABLED is off: the clone starts only if a separate "
+            "clone supervisor is running."
+        )
+    if settings.BOT_ROLE != "controller":
+        notes.append(
+            "Note: BOT_ROLE is not 'controller', so this bot also keeps serving "
+            "public traffic and queue workers alongside the clone."
+        )
+    await message.answer("\n".join(notes))
 
 
 @router.message(Command("clonestop"))

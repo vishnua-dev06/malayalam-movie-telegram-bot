@@ -41,8 +41,9 @@ async def upsert_user(telegram_user: TelegramUser) -> User:
             # interaction on the currently active bot re-enables delivery.
             user.is_blocked = False
 
+        # expire_on_commit is disabled and the only caller ignores the result,
+        # so the extra SELECT from refresh() is unnecessary on every /start.
         await session.commit()
-        await session.refresh(user)
         return user
 
 

@@ -88,3 +88,20 @@ The clone refreshes captions and log-channel settings from the database every
 20 seconds. Clone traffic and queue workers run in a separate process, so they
 do not share the controller's event loop. No clone is started until one is
 explicitly activated.
+
+## Duplicate-poller guard and restart behaviour
+
+Telegram allows one `getUpdates` consumer per bot token. Before polling, the
+clone process takes a short lease stored in the existing `settings` table under
+`clone_poller_lease_<bot_id>` (no schema change, no token material). It renews
+the lease every 15 seconds (TTL 45 seconds). A second process for the same
+clone, such as an overlapping deployment or a stray supervisor, waits up to
+about a minute for the lease and then exits with code 75 instead of polling. A
+clone that loses its lease stops polling. The lease is released on clean
+shutdown.
+
+The supervisor restarts a clone that exits while still active with exponential
+backoff (5 s up to 5 min, reset after a run of at least 60 s), and logs the exit
+code. The clone refuses to start if its stored token belongs to the main bot or
+does not match its registered bot id. The clone process uses a small database
+pool (3 + 2 overflow) because it shares the instance and database limits.
