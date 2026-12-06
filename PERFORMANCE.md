@@ -35,8 +35,11 @@ process. Each update then logs `handler_ms`, `db_ms`, `telegram_ms`, and total
 time spent dispatching that update; the DB and Telegram values are component
 durations and can overlap when work runs concurrently. `telegram_ms` includes
 this process's Bot API request duration (including rate-limit waits), not the
-user's device-to-Telegram network latency. Leave the variable unset or false to
-keep timing instrumentation off.
+user's device-to-Telegram network latency. SQL statements taking at least 100 ms
+also emit a `SLOW_SQL` record with the query shape; literal values and bound
+parameters are not logged. This timing covers SQL execution after a connection
+is checked out, not time waiting for a pool connection. Leave the variable
+unset or false to keep timing instrumentation off.
 
 ## `/ping`
 

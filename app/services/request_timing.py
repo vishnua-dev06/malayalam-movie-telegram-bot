@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextvars
 import os
+import re
 import time
 from dataclasses import dataclass
 
@@ -16,6 +17,17 @@ from app.core.logging import get_logger
 
 logger = get_logger(__name__)
 _enabled = os.getenv("BOT_TIMING_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
+_slow_sql_threshold_seconds = 0.1
+
+
+def _safe_sql_preview(statement: str, limit: int = 320) -> str:
+    """Return query shape only; never include literal values or bind parameters."""
+    preview = re.sub(r"'(?:''|[^'])*'", lambda _match: "'?'", statement)
+    preview = re.sub(r"\b\d+(?:\.\d+)?\b", "?", preview)
+    preview = re.sub(r"\s+", " ", preview).strip()
+    if len(preview) > limit:
+        preview = preview[: limit - 3] + "..."
+    return preview
 
 
 @dataclass(slots=True)
@@ -54,6 +66,13 @@ if _enabled:
             elapsed = time.perf_counter() - stack.pop()
             if record is not None:
                 record.database_seconds += elapsed
+                if elapsed >= _slow_sql_threshold_seconds:
+                    logger.warning(
+                        "SLOW_SQL elapsed_ms=%.2f executemany=%s statement=%s",
+                        elapsed * 1000,
+                        executemany,
+                        _safe_sql_preview(statement),
+                    )
 
     @event.listens_for(Engine, "handle_error")
     def _failed_sql(context) -> None:
