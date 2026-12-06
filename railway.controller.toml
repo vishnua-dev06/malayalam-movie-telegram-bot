@@ -1,0 +1,9 @@
+[build]
+builder = "DOCKERFILE"
+dockerfilePath = "Dockerfile"
+
+[deploy]
+preDeployCommand = ["alembic upgrade head"]
+startCommand = "python bot.py"
+restartPolicyType = "ALWAYS"
+numReplicas = 1

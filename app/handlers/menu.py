@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
@@ -45,9 +43,12 @@ async def _is_user_admin(user_id: int | None, bot: object | None = None) -> bool
         return False
     if not user_id:
         return False
+    cached = admin_service.get_cached_menu_admin_presence(user_id)
+    if cached is not None:
+        return cached
     try:
         async with get_session() as session:
-            return await admin_service.is_admin(session, user_id)
+            return await admin_service.is_admin_for_menu(session, user_id)
     except Exception:
         return False
 
@@ -76,10 +77,7 @@ async def return_to_main_menu(
 async def cmd_start(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
         return
-    _, is_adm = await asyncio.gather(
-        user_service.upsert_user(message.from_user),
-        _is_user_admin(message.from_user.id, getattr(message, "bot", None)),
-    )
+    is_adm = await _is_user_admin(message.from_user.id, getattr(message, "bot", None))
 
     await state.clear()
     await state.update_data(NavigationContext().to_dict())
@@ -91,6 +89,16 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         "Use the menu below to navigate.",
         reply_markup=get_main_menu_keyboard(is_admin=is_adm),
     )
+    writer = getattr(getattr(message, "bot", None), "_user_activity_writer", None)
+    if writer is not None:
+        writer.enqueue(message.from_user)
+    else:
+        # Keeps isolated handler use functional; production always attaches the
+        # bounded writer during startup. The response has already been sent.
+        try:
+            await user_service.upsert_user(message.from_user)
+        except Exception:
+            logger.exception("Could not persist user activity after /start")
     logger.info("Handled /start from telegram_id=%s", message.from_user.id)
 
 

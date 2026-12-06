@@ -55,7 +55,7 @@ def create_engine(
         database_url,
         echo=False,
         pool_pre_ping=False,
-        pool_recycle=300,
+        pool_recycle=1800,
         pool_size=pool_size,
         max_overflow=max_overflow,
         connect_args=build_asyncpg_connect_args(database_url),
@@ -109,4 +109,3 @@ async def close_engine() -> None:
         await _engine.dispose()
     _engine = None
     _session_factory = None
-

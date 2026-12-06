@@ -657,4 +657,3 @@ async def reject_pending_uploads(
             success=False,
             message="Database error while rejecting uploads.",
         )
-

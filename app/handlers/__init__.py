@@ -46,6 +46,7 @@ def setup_routers() -> Router:
         movie_request.router,
         movie_request.admin_router,
         basic.router,
+        basic.ping_router,
         menu.router,
         years.router,
         movies.router,
@@ -68,7 +69,10 @@ def setup_public_routers() -> Router:
     """Build routes served by the public bot process."""
     _attach_fsub_middleware()
     root = Router(name="public")
-    for child in (subscription.router, movie_request.router, basic.router, menu.router, years.router, movies.router):
+    for child in (
+        subscription.router, movie_request.router, basic.router, basic.ping_router,
+        menu.router, years.router, movies.router,
+    ):
         child._parent_router = None
         root.include_router(child)
     return root
@@ -78,6 +82,7 @@ def setup_controller_routers() -> Router:
     """Build private admin routes; public catalogue handlers are excluded."""
     root = Router(name="controller")
     for child in (
+        basic.ping_router,
         clone_admin.router,
         channel_upload.router,
         subscription.admin_router,

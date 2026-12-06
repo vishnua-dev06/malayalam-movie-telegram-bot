@@ -155,4 +155,3 @@ async def deactivate_active_clone(session: AsyncSession) -> tuple[bool, str]:
     return True, f"@{active.bot_username or active.display_name} has been stopped."
 
 
-

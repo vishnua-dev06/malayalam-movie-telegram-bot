@@ -5,24 +5,29 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+import time
 from typing import Any
 
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from app.core.constants import SettingKey
 from app.core.logging import get_logger
 from app.database.models.settings import Setting
 from app.database.models.fsub import FSubPendingRequest, UserFSubStatus
 from app.services.audit_service import log_audit_event
+from app.services.cache_support import is_postgresql_session
 
 logger = get_logger(__name__)
 
 SUBSCRIBED_STATUSES: frozenset[str] = frozenset({"member", "administrator", "creator"})
 ADMIN_BOT_STATUSES: frozenset[str] = frozenset({"administrator", "creator"})
 FSUB_REQUEST_STATUS_TTL = timedelta(hours=24)
+FSUB_CONFIG_CACHE_TTL_SECONDS = 8.0
+_fsub_config_cache: tuple[float, tuple["FSubChannel", ...]] | None = None
 
 _SLOT_KEYS: dict[int, tuple[str, str, str]] = {
     1: (
@@ -55,6 +60,23 @@ def _configured_at_key(slot: int) -> str:
 
 
 AUTO_FILTER_KEY = "auto_filter_enabled"
+
+
+def invalidate_fsub_config_cache() -> None:
+    """Drop this process's FSub configuration snapshot immediately."""
+    global _fsub_config_cache
+    _fsub_config_cache = None
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_committed_fsub_settings(session: Session) -> None:
+    if session.info.pop("fsub_config_changed", False):
+        invalidate_fsub_config_cache()
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_rolled_back_fsub_settings(session: Session) -> None:
+    session.info.pop("fsub_config_changed", None)
 
 
 async def get_auto_filter_enabled(session: AsyncSession) -> bool:
@@ -124,6 +146,8 @@ async def _upsert_setting(
     description: str,
     updated_by: int,
 ) -> None:
+    if key.startswith("fsub_channel_"):
+        session.info["fsub_config_changed"] = True
     res = await session.execute(select(Setting).where(Setting.key == key))
     row = res.scalar_one_or_none()
     if row is None:
@@ -143,6 +167,11 @@ async def _upsert_setting(
 
 async def get_configured_channels(session: AsyncSession) -> list[FSubChannel]:
     """Return active Force Subscribe channels (up to 2), ordered by slot."""
+    global _fsub_config_cache
+    cache_enabled = is_postgresql_session(session)
+    now = time.monotonic()
+    if cache_enabled and _fsub_config_cache is not None and now - _fsub_config_cache[0] < FSUB_CONFIG_CACHE_TTL_SECONDS:
+        return list(_fsub_config_cache[1])
     res = await session.execute(
         select(Setting).where(Setting.key.in_(_ALL_FSUB_KEYS))
     )
@@ -171,6 +200,8 @@ async def get_configured_channels(session: AsyncSession) -> list[FSubChannel]:
                 invite_url=url,
             )
         )
+    if cache_enabled:
+        _fsub_config_cache = (time.monotonic(), tuple(channels))
     return channels
 
 
@@ -328,6 +359,7 @@ async def remove_fsub_channel(
         return False, f"Force Subscribe Channel {slot} is not configured."
 
     await session.execute(delete(Setting).where(Setting.key.in_(keys)))
+    session.sync_session.info["fsub_config_changed"] = True
     await log_audit_event(
         session=session,
         actor_telegram_id=actor_telegram_id,
@@ -411,6 +443,7 @@ async def maybe_rotate_fsub_channel(
     ))
     if int(count or 0) < threshold:
         return False
+    session.sync_session.info["fsub_config_changed"] = True
     secondary_id, secondary_title, secondary_url = secondary
     fallback = rows.get(secondary_id)
     if fallback and fallback.value:
@@ -458,18 +491,36 @@ async def check_user_subscription(
     # Telegram reports a pending join request as "left". Treat its persisted
     # confirmation as satisfied so FSub is not repeated.
     to_check = [c for c in channels if c.channel_id not in requested_channel_ids]
-    # Check channels concurrently: latency is one round trip, not one per channel.
-    # Nothing is cached; every call still asks Telegram for current membership.
-    members = await asyncio.gather(
-        *(
-            bot.get_chat_member(chat_id=channel.channel_id, user_id=user_id)
-            for channel in to_check
-        ),
+    members = await _fetch_membership_results(bot, user_id, to_check)
+    return _build_subscription_result(channels, to_check, members, user_id=user_id)
+
+
+async def _fetch_membership_results(
+    bot: Bot, user_id: int, channels: list[FSubChannel]
+) -> dict[int, Any]:
+    """Ask Telegram for each uncached membership concurrently (never cached)."""
+    results = await asyncio.gather(
+        *(bot.get_chat_member(chat_id=channel.channel_id, user_id=user_id) for channel in channels),
         return_exceptions=True,
     )
+    return {channel.channel_id: result for channel, result in zip(channels, results)}
+
+
+def _build_subscription_result(
+    channels: list[FSubChannel],
+    checked_channels: list[FSubChannel],
+    members: dict[int, Any],
+    requested_channel_ids: set[int] | None = None,
+    *,
+    user_id: int,
+) -> SubscriptionCheckResult:
+    requested_channel_ids = requested_channel_ids or set()
 
     missing: list[FSubChannel] = []
-    for channel, member in zip(to_check, members):
+    for channel in checked_channels:
+        if channel.channel_id in requested_channel_ids:
+            continue
+        member = members.get(channel.channel_id)
         if isinstance(member, asyncio.CancelledError):
             raise member
         if isinstance(member, TelegramAPIError):
@@ -514,20 +565,54 @@ async def verify_user_access(
     if not channels:
         return [], SubscriptionCheckResult(is_subscribed=True, missing_channels=[])
     channel_ids = {channel.channel_id for channel in channels}
-    request_result = await session.execute(
-        select(UserFSubStatus.channel_id).where(
-            UserFSubStatus.telegram_id == user_id,
-            UserFSubStatus.channel_id.in_(channel_ids),
-            UserFSubStatus.status == "CONFIRMED",
-            UserFSubStatus.updated_at >= datetime.now(timezone.utc) - FSUB_REQUEST_STATUS_TTL,
+    async def _load_confirmed_requests() -> set[int]:
+        request_result = await session.execute(
+            select(UserFSubStatus.channel_id).where(
+                UserFSubStatus.telegram_id == user_id,
+                UserFSubStatus.channel_id.in_(channel_ids),
+                UserFSubStatus.status == "CONFIRMED",
+                UserFSubStatus.updated_at >= datetime.now(timezone.utc) - FSUB_REQUEST_STATUS_TTL,
+            )
         )
-    )
-    requested_channel_ids = set(request_result.scalars().all())
-    result = await check_user_subscription(
-        bot,
-        user_id,
-        channels,
-        requested_channel_ids=requested_channel_ids,
+        return set(request_result.scalars().all())
+
+    # Do not cache either confirmed join-request state or actual membership.
+    # Overlap the database lookup with Telegram's independent HTTPS calls.
+    request_task = asyncio.create_task(_load_confirmed_requests())
+    membership_tasks = {
+        channel.channel_id: asyncio.create_task(
+            bot.get_chat_member(chat_id=channel.channel_id, user_id=user_id)
+        )
+        for channel in channels
+    }
+    try:
+        requested_channel_ids = await request_task
+    except BaseException:
+        for task in membership_tasks.values():
+            task.cancel()
+        await asyncio.gather(*membership_tasks.values(), return_exceptions=True)
+        raise
+
+    # If the DB quickly confirms a join request, cancel that channel's
+    # unnecessary membership call and avoid waiting for its network response.
+    confirmed_tasks = [
+        task
+        for channel_id, task in membership_tasks.items()
+        if channel_id in requested_channel_ids
+    ]
+    cancelled_tasks = [task for task in confirmed_tasks if not task.done()]
+    for task in cancelled_tasks:
+        task.cancel()
+    active_channels = [c for c in channels if c.channel_id not in requested_channel_ids]
+    active_tasks = [membership_tasks[c.channel_id] for c in active_channels]
+    member_results = await asyncio.gather(*active_tasks, return_exceptions=True)
+    await asyncio.gather(*confirmed_tasks, return_exceptions=True)
+    members = {
+        channel.channel_id: result
+        for channel, result in zip(active_channels, member_results)
+    }
+    result = _build_subscription_result(
+        channels, channels, members, requested_channel_ids, user_id=user_id
     )
     return channels, result
 
@@ -550,6 +635,5 @@ async def get_fsub_request_counts(
         .group_by(FSubPendingRequest.channel_id)
     )).all()
     return {int(channel_id): int(count) for channel_id, count in rows}
-
 
 

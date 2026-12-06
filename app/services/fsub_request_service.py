@@ -418,4 +418,3 @@ async def mark_outbox_processed(session: AsyncSession, outbox_id: str) -> bool:
     await session.commit()
     return changed
 
-

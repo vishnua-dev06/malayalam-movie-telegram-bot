@@ -13,6 +13,7 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.methods import AnswerCallbackQuery, GetChatMember, GetUpdates, TelegramMethod
 
 from app.core.logging import get_logger
+from app.services.request_timing import record_telegram_time
 
 logger = get_logger(__name__)
 
@@ -26,7 +27,9 @@ class RateLimitedAiohttpSession(AiohttpSession):
         requests_per_second: float = 20.0,
         max_retry_after_retries: int = 3,
     ) -> None:
-        super().__init__()
+        # Keep idle HTTPS connections around longer than aiohttp's short
+        # default so the first reply after a quiet period can reuse TLS.
+        super().__init__(keepalive_timeout=60)
         self._request_interval = 1.0 / max(1.0, requests_per_second)
         self._max_retry_after_retries = max(0, max_retry_after_retries)
         self._pace_lock = asyncio.Lock()
@@ -63,18 +66,25 @@ class RateLimitedAiohttpSession(AiohttpSession):
         # sends; letting them skip the pacing queue keeps user replies from
         # waiting behind broadcast traffic. Flood control still applies to them
         # through Telegram itself.
+        started = time.perf_counter()
         if isinstance(method, (GetUpdates, GetChatMember, AnswerCallbackQuery)):
-            return await super().make_request(bot, method, timeout=timeout)
+            try:
+                return await super().make_request(bot, method, timeout=timeout)
+            finally:
+                record_telegram_time(time.perf_counter() - started)
 
         retries = 0
         while True:
             await self._wait_for_request_slot()
             try:
-                return await super().make_request(bot, method, timeout=timeout)
+                result = await super().make_request(bot, method, timeout=timeout)
+                record_telegram_time(time.perf_counter() - started)
+                return result
             except TelegramRetryAfter as exc:
                 retry_after = max(0.0, float(exc.retry_after))
                 await self._apply_flood_control_pause(retry_after)
                 if retries >= self._max_retry_after_retries:
+                    record_telegram_time(time.perf_counter() - started)
                     logger.error(
                         "Telegram flood control persisted after retries; method=%s retry_after=%.2fs",
                         type(method).__name__,
@@ -91,4 +101,6 @@ class RateLimitedAiohttpSession(AiohttpSession):
                 )
                 # Small jitter reduces synchronized retries from concurrent calls.
                 await asyncio.sleep(retry_after + random.uniform(0.05, 0.2))
-
+            except BaseException:
+                record_telegram_time(time.perf_counter() - started)
+                raise

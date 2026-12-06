@@ -97,4 +97,3 @@ backoff (5 s up to 5 min, reset after a run of at least 60 s), and logs the exit
 code. The clone refuses to start if its stored token belongs to the main bot or
 does not match its registered bot id. The clone process uses a small database
 pool (3 + 2 overflow) because it shares the instance and database limits.
-

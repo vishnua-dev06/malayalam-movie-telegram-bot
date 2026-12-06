@@ -98,4 +98,3 @@ async def guard_admin(
         return None
 
     return admin
-

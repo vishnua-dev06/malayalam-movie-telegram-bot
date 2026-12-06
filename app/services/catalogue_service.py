@@ -3,16 +3,74 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections import OrderedDict
+from functools import wraps
+import time
 from typing import Sequence
 
-from sqlalchemy import select, func, or_, desc
+from sqlalchemy import event, select, func, or_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.orm import noload
 
 from app.database.models import Category, MediaItem, Movie, MovieLink, Setting
 from app.core.logging import get_logger
+from app.services.cache_support import is_postgresql_session
 
 logger = get_logger(__name__)
+
+_CATALOGUE_CACHE_TTL_SECONDS = 8.0
+_CATALOGUE_CACHE_MAX_ENTRIES = 512
+_catalogue_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
+_CACHE_MISS = object()
+
+
+def clear_catalogue_cache() -> None:
+    _catalogue_cache.clear()
+
+
+@event.listens_for(Session, "before_flush")
+def _mark_catalogue_write(session: Session, flush_context, instances) -> None:
+    if any(
+        isinstance(row, (Category, Movie, Setting))
+        for row in (*session.new, *session.dirty, *session.deleted)
+    ):
+        session.info["catalogue_cache_changed"] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _clear_catalogue_after_commit(session: Session) -> None:
+    if session.info.pop("catalogue_cache_changed", False):
+        clear_catalogue_cache()
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_rolled_back_catalogue_write(session: Session) -> None:
+    session.info.pop("catalogue_cache_changed", None)
+
+
+def _cached_catalogue_result(function):
+    """Short bounded cache for read-only catalogue pages and their inputs."""
+    @wraps(function)
+    async def wrapped(session: AsyncSession, *args, **kwargs):
+        if not is_postgresql_session(session):
+            return await function(session, *args, **kwargs)
+        key = (function.__name__, args, tuple(sorted(kwargs.items())))
+        now = time.monotonic()
+        entry = _catalogue_cache.get(key, _CACHE_MISS)
+        if entry is not _CACHE_MISS:
+            expires_at, value = entry
+            if now < expires_at:
+                _catalogue_cache.move_to_end(key)
+                return value
+            _catalogue_cache.pop(key, None)
+        value = await function(session, *args, **kwargs)
+        _catalogue_cache[key] = (time.monotonic() + _CATALOGUE_CACHE_TTL_SECONDS, value)
+        _catalogue_cache.move_to_end(key)
+        while len(_catalogue_cache) > _CATALOGUE_CACHE_MAX_ENTRIES:
+            _catalogue_cache.popitem(last=False)
+        return value
+    return wrapped
 
 
 @dataclass(slots=True)
@@ -32,6 +90,7 @@ class PaginationResult:
         return self.page < self.total_pages
 
 
+@_cached_catalogue_result
 async def get_active_categories(session: AsyncSession) -> Sequence[Category]:
     """Get all active categories ordered by display_order."""
     result = await session.execute(
@@ -42,6 +101,7 @@ async def get_active_categories(session: AsyncSession) -> Sequence[Category]:
     return result.scalars().all()
 
 
+@_cached_catalogue_result
 async def get_category_by_slug(session: AsyncSession, slug: str) -> Category | None:
     """Get category by slug."""
     result = await session.execute(
@@ -50,6 +110,7 @@ async def get_category_by_slug(session: AsyncSession, slug: str) -> Category | N
     return result.scalar_one_or_none()
 
 
+@_cached_catalogue_result
 async def get_available_years(session: AsyncSession, category_id: int) -> list[int]:
     """Get distinct release years for active movies in a category, descending."""
     result = await session.execute(
@@ -65,6 +126,7 @@ async def get_available_years(session: AsyncSession, category_id: int) -> list[i
     return [row[0] for row in result.all()]
 
 
+@_cached_catalogue_result
 async def get_movies_by_category_and_year(
     session: AsyncSession,
     category_id: int,
@@ -110,6 +172,7 @@ async def get_movies_by_category_and_year(
     )
 
 
+@_cached_catalogue_result
 async def search_movies(
     session: AsyncSession,
     query: str,
@@ -165,6 +228,7 @@ async def get_movie_by_id(session: AsyncSession, movie_id: int) -> Movie | None:
     return result.scalar_one_or_none()
 
 
+@_cached_catalogue_result
 async def get_catalogue_display_settings(session: AsyncSession) -> tuple[int, int]:
     """Fetch (catalogue_page_size, movies_per_row) in a single SQL query."""
     result = await session.execute(
@@ -260,6 +324,5 @@ async def get_movie_media_info(session: AsyncSession, movie_id: int) -> dict | N
         "storage_message_id": row.storage_message_id,
         "storage_channel_id": row.storage_channel_id,
     }
-
 
 

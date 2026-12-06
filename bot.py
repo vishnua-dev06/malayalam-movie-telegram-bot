@@ -23,6 +23,7 @@ from app.database.connection import close_engine, get_session, init_engine
 from app.database.init_db import init_database
 from app.handlers import setup_controller_routers, setup_public_routers, setup_routers
 from app.services.broadcast_worker import run_broadcast_worker
+from app.services.connection_keepalive import run_connection_keepalive
 from app.services.clone_lease import acquire_with_wait, hold_lease, new_owner_id, release
 from app.services.fsub_worker import run_continuation_worker
 from clone_supervisor import run_clone_supervisor
@@ -40,6 +41,8 @@ from app.services.runtime_settings_service import (
 )
 from app.services.startup_service import notify_admins_bot_restarted
 from app.services.telegram_session import RateLimitedAiohttpSession
+from app.services.request_timing import UpdateTimingMiddleware, timing_enabled
+from app.services.user_activity_worker import UserActivityWriter
 
 
 async def _refresh_clone_settings(bot: Bot, stop: asyncio.Event) -> None:
@@ -117,7 +120,7 @@ async def main() -> int:
     # Defined up front: the startup-failure path below closes it if it exists.
     health_server: asyncio.AbstractServer | None = None
 
-    init_engine(settings)
+    engine = init_engine(settings)
     from app.database.init_db import check_connection
     if not await check_connection():
         logger.critical("Cannot reach the database — aborting startup")
@@ -126,6 +129,12 @@ async def main() -> int:
         logger.critical("Database initialization failed — aborting startup")
         await close_engine()
         return 1
+    if args.clone_id is None and settings.BOT_ROLE != "controller":
+        # Load the menu-only admin presence set before polling, keeping the
+        # first /start response free of an admin DB query.
+        from app.services.admin_service import refresh_menu_admin_cache
+        async with get_session() as session:
+            await refresh_menu_admin_cache(session)
 
     bot = Bot(
         token=settings.BOT_TOKEN,
@@ -135,6 +144,8 @@ async def main() -> int:
     setattr(bot, "_public_clone", args.clone_id is not None)
     storage = MemoryStorage()
     dispatcher = Dispatcher(storage=storage)
+    if timing_enabled():
+        dispatcher.update.outer_middleware(UpdateTimingMiddleware())
     setattr(bot, "_fsub_storage", storage)
     async with get_session() as session:
         runtime_overrides = await load_runtime_overrides(session)
@@ -191,7 +202,22 @@ async def main() -> int:
     log_task: asyncio.Task | None = None
     settings_task: asyncio.Task | None = None
     clone_supervisor_task: asyncio.Task | None = None
+    keepalive_task: asyncio.Task | None = None
+    activity_task: asyncio.Task | None = None
+    activity_writer: UserActivityWriter | None = None
+    keepalive_shutdown = asyncio.Event()
+    shutdown_events.append(keepalive_shutdown)
+    keepalive_task = asyncio.create_task(
+        run_connection_keepalive(bot, engine, keepalive_shutdown)
+    )
+    tasks.append(keepalive_task)
     if not controller_only:
+        activity_writer = UserActivityWriter()
+        setattr(bot, "_user_activity_writer", activity_writer)
+        activity_shutdown = asyncio.Event()
+        shutdown_events.append(activity_shutdown)
+        activity_task = asyncio.create_task(activity_writer.run(activity_shutdown))
+        tasks.append(activity_task)
         continuation_shutdown = asyncio.Event()
         broadcast_shutdown = asyncio.Event()
         continuation_wakeup = asyncio.Event()
@@ -278,6 +304,13 @@ async def main() -> int:
             continuation_task.cancel()
         if settings_task is not None:
             settings_task.cancel()
+        if activity_task is not None:
+            try:
+                await asyncio.wait_for(activity_task, timeout=5)
+            except TimeoutError:
+                activity_task.cancel()
+            except asyncio.CancelledError:
+                pass
         if broadcast_task is not None:
             try:
                 await asyncio.wait_for(broadcast_task, timeout=5)
@@ -315,4 +348,3 @@ if __name__ == "__main__":
         sys.exit(asyncio.run(main()))
     except KeyboardInterrupt:
         sys.exit(0)
-

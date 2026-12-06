@@ -13,7 +13,7 @@ from app.handlers.subscription import send_fsub_prompt
 
 logger = get_logger(__name__)
 _EXEMPT = (
-    "/start", "/menu", "/health", "/admin", "/fsub1", "/fsub2",
+    "/start", "/menu", "/health", "/ping", "/admin", "/fsub1", "/fsub2",
     "/unfsub1", "/unfsub2", "/fsubstatus", "/fsubqueue", "/logchannel",
     "/setcaption", "/endcaption", "/broadcast", "/broadcast_pause",
     "/broadcast_resume", "/broadcast_cancel", "/broadcast_status", "/setskip",

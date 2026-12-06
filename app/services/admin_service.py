@@ -8,6 +8,9 @@ from __future__ import annotations
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import event
+from sqlalchemy.orm import Session
+import time
 
 from app.core.constants import AdminPermission, AdminRole
 from app.core.logging import get_logger
@@ -16,8 +19,37 @@ from app.database.models.category import Category
 from app.database.models.movie import Movie
 from app.database.models.user import User
 from app.services.audit_service import log_audit_event
+from app.services.cache_support import is_postgresql_session
 
 logger = get_logger(__name__)
+
+_MENU_ADMIN_CACHE_TTL = 5.0
+_menu_admin_ids: frozenset[int] | None = None
+_menu_admin_cache_until = 0.0
+
+
+def invalidate_menu_admin_cache() -> None:
+    """Invalidate the menu-only admin presence snapshot in this process."""
+    global _menu_admin_ids, _menu_admin_cache_until
+    _menu_admin_ids = None
+    _menu_admin_cache_until = 0.0
+
+
+@event.listens_for(Session, "before_flush")
+def _mark_admin_presence_changed(session: Session, flush_context, instances) -> None:
+    if any(isinstance(row, Admin) for row in (*session.new, *session.dirty, *session.deleted)):
+        session.info["admin_presence_changed"] = True
+
+
+@event.listens_for(Session, "after_commit")
+def _invalidate_admin_presence_after_commit(session: Session) -> None:
+    if session.info.pop("admin_presence_changed", False):
+        invalidate_menu_admin_cache()
+
+
+@event.listens_for(Session, "after_rollback")
+def _clear_rolled_back_admin_change(session: Session) -> None:
+    session.info.pop("admin_presence_changed", None)
 
 
 # --- Authorization checks ---
@@ -41,6 +73,37 @@ async def is_admin(session: AsyncSession, telegram_id: int) -> bool:
     """True if telegram_id belongs to an active administrator."""
     admin = await get_admin(session, telegram_id, include_inactive=False)
     return admin is not None
+
+
+async def is_admin_for_menu(session: AsyncSession, telegram_id: int) -> bool:
+    """Cached presence check used only to render the non-authoritative menu."""
+    global _menu_admin_ids, _menu_admin_cache_until
+    if not is_postgresql_session(session):
+        return await is_admin(session, telegram_id)
+    cached = get_cached_menu_admin_presence(telegram_id)
+    if cached is not None:
+        return cached
+    return await refresh_menu_admin_cache(session, telegram_id)
+
+
+def get_cached_menu_admin_presence(telegram_id: int) -> bool | None:
+    """Return cached menu presence, or None when a DB refresh is required."""
+    if _menu_admin_ids is None or time.monotonic() >= _menu_admin_cache_until:
+        return None
+    return telegram_id in _menu_admin_ids
+
+
+async def refresh_menu_admin_cache(
+    session: AsyncSession, telegram_id: int | None = None
+) -> bool:
+    """Load active administrator IDs for menu rendering and optionally test one."""
+    global _menu_admin_ids, _menu_admin_cache_until
+    result = await session.execute(
+        select(Admin.telegram_id).where(Admin.is_active.is_(True))
+    )
+    _menu_admin_ids = frozenset(result.scalars().all())
+    _menu_admin_cache_until = time.monotonic() + _MENU_ADMIN_CACHE_TTL
+    return telegram_id in _menu_admin_ids if telegram_id is not None else True
 
 
 async def has_permission(
@@ -361,4 +424,3 @@ async def get_catalogue_stats(session: AsyncSession) -> dict[str, int]:
         "users": user_count,
         "active_admins": admin_count,
     }
-

@@ -41,4 +41,3 @@ def is_valid_release_year(year: int | None) -> bool:
     if year is None:
         return True
     return 1900 <= year <= 2100
-

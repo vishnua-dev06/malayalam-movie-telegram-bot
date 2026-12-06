@@ -172,4 +172,3 @@ class MovieRequestStatus(StrEnum):
     REJECTED = "REJECTED"
     COMPLETED = "COMPLETED"
 
-

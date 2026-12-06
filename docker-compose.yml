@@ -1,0 +1,24 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: malayalam-movie-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: sh -c "alembic upgrade head && python bot.py"
+    volumes:
+      - ./data/backups:/app/data/backups
+
+  clone-supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: malayalam-movie-clone-supervisor
+    restart: unless-stopped
+    env_file:
+      - .env
+    command: python clone_supervisor.py
+    depends_on:
+      - bot
