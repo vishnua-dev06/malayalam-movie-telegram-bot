@@ -10,7 +10,7 @@ from typing import Any
 from aiogram import Bot
 from aiogram.client.session.aiohttp import AiohttpSession
 from aiogram.exceptions import TelegramRetryAfter
-from aiogram.methods import GetUpdates, TelegramMethod
+from aiogram.methods import AnswerCallbackQuery, GetChatMember, GetUpdates, TelegramMethod
 
 from app.core.logging import get_logger
 
@@ -59,7 +59,11 @@ class RateLimitedAiohttpSession(AiohttpSession):
     ) -> Any:
         # Long polling is not a user-facing outgoing request and should not use
         # the message pacing interval.
-        if isinstance(method, GetUpdates):
+        # Membership lookups and callback acknowledgements are not message
+        # sends; letting them skip the pacing queue keeps user replies from
+        # waiting behind broadcast traffic. Flood control still applies to them
+        # through Telegram itself.
+        if isinstance(method, (GetUpdates, GetChatMember, AnswerCallbackQuery)):
             return await super().make_request(bot, method, timeout=timeout)
 
         retries = 0
@@ -87,3 +91,4 @@ class RateLimitedAiohttpSession(AiohttpSession):
                 )
                 # Small jitter reduces synchronized retries from concurrent calls.
                 await asyncio.sleep(retry_after + random.uniform(0.05, 0.2))
+

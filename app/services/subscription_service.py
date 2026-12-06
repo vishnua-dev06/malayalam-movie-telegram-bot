@@ -455,26 +455,23 @@ async def check_user_subscription(
         return SubscriptionCheckResult(is_subscribed=True, missing_channels=[])
 
     requested_channel_ids = requested_channel_ids or set()
+    # Telegram reports a pending join request as "left". Treat its persisted
+    # confirmation as satisfied so FSub is not repeated.
+    to_check = [c for c in channels if c.channel_id not in requested_channel_ids]
+    # Check channels concurrently: latency is one round trip, not one per channel.
+    # Nothing is cached; every call still asks Telegram for current membership.
+    members = await asyncio.gather(
+        *(
+            bot.get_chat_member(chat_id=channel.channel_id, user_id=user_id)
+            for channel in to_check
+        ),
+        return_exceptions=True,
+    )
 
-    # Check all required channels in parallel. Telegram API latency dominates
-    # this path, and there are at most two channels; serial awaits needlessly
-    # add one full network round trip for the second channel.
-    channels_to_check = [
-        channel for channel in channels
-        if channel.channel_id not in requested_channel_ids
-    ]
-
-    async def fetch_member(channel: FSubChannel) -> Any:
-        try:
-            return await bot.get_chat_member(
-                chat_id=channel.channel_id, user_id=user_id
-            )
-        except Exception as exc:
-            return exc
-
-    results = await asyncio.gather(*(fetch_member(channel) for channel in channels_to_check))
     missing: list[FSubChannel] = []
-    for channel, member in zip(channels_to_check, results):
+    for channel, member in zip(to_check, members):
+        if isinstance(member, asyncio.CancelledError):
+            raise member
         if isinstance(member, TelegramAPIError):
             logger.warning(
                 "FSub membership check API error: user_id=%s channel_id=%s err=%s",
@@ -482,30 +479,23 @@ async def check_user_subscription(
                 channel.channel_id,
                 member,
             )
-            return SubscriptionCheckResult(
-                is_subscribed=False,
-                missing_channels=list(channels),
-                api_error=True,
-                error_message="Subscription verification is temporarily unavailable. Please try again shortly.",
-            )
-        if isinstance(member, Exception):
+        elif isinstance(member, BaseException):
             logger.error(
                 "FSub membership check unexpected error: user_id=%s channel_id=%s err=%s",
                 user_id,
                 channel.channel_id,
                 member,
-                exc_info=True,
             )
-            return SubscriptionCheckResult(
-                is_subscribed=False,
-                missing_channels=list(channels),
-                api_error=True,
-                error_message="Subscription verification is temporarily unavailable. Please try again shortly.",
-            )
-
-        status = _extract_status(member)
-        if status not in SUBSCRIBED_STATUSES:
-            missing.append(channel)
+        else:
+            if _extract_status(member) not in SUBSCRIBED_STATUSES:
+                missing.append(channel)
+            continue
+        return SubscriptionCheckResult(
+            is_subscribed=False,
+            missing_channels=list(channels),
+            api_error=True,
+            error_message="Subscription verification is temporarily unavailable. Please try again shortly.",
+        )
 
     return SubscriptionCheckResult(
         is_subscribed=len(missing) == 0,

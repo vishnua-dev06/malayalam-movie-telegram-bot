@@ -200,18 +200,6 @@ async def get_pending_approval_groups(
     return list(groups.values())
 
 
-async def get_latest_pending_group_for_matching_status(
-    session: AsyncSession,
-    matching_statuses: set[str] | None = None,
-) -> PendingUploadGroupSummary | None:
-    """Resolve the most recent pending group, optionally filtered by matching_status."""
-    groups = await get_pending_approval_groups(session, limit=25)
-    for grp in groups:
-        if matching_statuses is None or grp.matching_status in matching_statuses:
-            return grp
-    return groups[0] if groups else None
-
-
 async def find_duplicate_movie(
     session: AsyncSession,
     title: str,
@@ -669,3 +657,4 @@ async def reject_pending_uploads(
             success=False,
             message="Database error while rejecting uploads.",
         )
+

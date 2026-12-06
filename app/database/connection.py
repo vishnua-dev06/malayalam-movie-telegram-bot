@@ -82,12 +82,6 @@ def init_engine(
     return _engine
 
 
-def get_engine() -> AsyncEngine:
-    if _engine is None:
-        raise RuntimeError("Database engine not initialized — call init_engine() first")
-    return _engine
-
-
 def get_session_factory() -> async_sessionmaker[AsyncSession]:
     if _session_factory is None:
         raise RuntimeError("Session factory not initialized — call init_engine() first")
@@ -115,3 +109,4 @@ async def close_engine() -> None:
         await _engine.dispose()
     _engine = None
     _session_factory = None
+

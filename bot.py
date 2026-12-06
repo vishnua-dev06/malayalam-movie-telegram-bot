@@ -11,7 +11,6 @@ import asyncio
 import os
 import sys
 
-import info  # noqa: F401 - load fallback environment variables before config
 
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
@@ -316,3 +315,4 @@ if __name__ == "__main__":
         sys.exit(asyncio.run(main()))
     except KeyboardInterrupt:
         sys.exit(0)
+

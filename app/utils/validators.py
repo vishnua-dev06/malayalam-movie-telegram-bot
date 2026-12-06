@@ -10,15 +10,6 @@ BOT_TOKEN_RE = re.compile(r"^\d{6,12}:[A-Za-z0-9_-]{30,}$")
 _TELEGRAM_URL_RE = re.compile(r"^https://t\.me/[A-Za-z0-9_]{3,64}/?$")
 
 
-def is_valid_telegram_id(value: int) -> bool:
-    """User ids are positive ints; channels are -100… (10 digits), groups shorter."""
-    if value > 0:
-        return value <= 10**11  # user ids are well below this
-    if -10**13 < value <= -10**9:
-        return True  # supergroup/channel: -100xxxxxxxxxx
-    return -10**9 < value < 0  # small group chats
-
-
 def is_valid_bot_token(token: str) -> bool:
     return bool(BOT_TOKEN_RE.match(token.strip()))
 
@@ -50,3 +41,4 @@ def is_valid_release_year(year: int | None) -> bool:
     if year is None:
         return True
     return 1900 <= year <= 2100
+

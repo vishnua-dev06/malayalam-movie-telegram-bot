@@ -33,14 +33,6 @@ class ActionType(StrEnum):
     MENU = "MENU"
 
 
-class MediaType(StrEnum):
-    TRAILER = "TRAILER"
-    TEASER = "TEASER"
-    SONG = "SONG"
-    CLIP = "CLIP"
-    FULL_MOVIE = "FULL_MOVIE"
-
-
 # Well-known settings-table keys (seeded at init, editable at runtime).
 class SettingKey(StrEnum):
     DEFAULT_SEARCH_BOT_URL = "default_search_bot_url"
@@ -179,4 +171,5 @@ class MovieRequestStatus(StrEnum):
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
     COMPLETED = "COMPLETED"
+
 

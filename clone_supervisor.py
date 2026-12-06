@@ -7,7 +7,6 @@ import signal
 import sys
 import time
 
-import info  # noqa: F401 - load fallback environment variables before config
 
 from sqlalchemy import select
 
@@ -163,3 +162,4 @@ if __name__ == "__main__":
         sys.exit(asyncio.run(main()))
     except KeyboardInterrupt:
         sys.exit(0)
+

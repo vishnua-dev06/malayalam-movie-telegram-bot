@@ -110,76 +110,6 @@ async def get_movies_by_category_and_year(
     )
 
 
-async def get_latest_movies(
-    session: AsyncSession,
-    page: int = 1,
-    page_size: int = 20,
-) -> PaginationResult:
-    """Get paginated latest movies (is_latest=True, is_active=True)."""
-    count_result = await session.execute(
-        select(func.count(Movie.id)).where(
-            Movie.is_latest == True,
-            Movie.is_active == True,
-        )
-    )
-    total_count = count_result.scalar() or 0
-    total_pages = max(1, (total_count + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-
-    offset = (page - 1) * page_size
-    result = await session.execute(
-        select(Movie)
-        .where(Movie.is_latest == True, Movie.is_active == True)
-        .order_by(desc(Movie.release_year), desc(Movie.created_at), Movie.id)
-        .offset(offset)
-        .limit(page_size)
-    )
-    items = result.scalars().all()
-
-    return PaginationResult(
-        items=items,
-        total_count=total_count,
-        page=page,
-        page_size=page_size,
-        total_pages=total_pages,
-    )
-
-
-async def get_featured_movies(
-    session: AsyncSession,
-    page: int = 1,
-    page_size: int = 20,
-) -> PaginationResult:
-    """Get paginated featured movies (is_featured=True, is_active=True)."""
-    count_result = await session.execute(
-        select(func.count(Movie.id)).where(
-            Movie.is_featured == True,
-            Movie.is_active == True,
-        )
-    )
-    total_count = count_result.scalar() or 0
-    total_pages = max(1, (total_count + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-
-    offset = (page - 1) * page_size
-    result = await session.execute(
-        select(Movie)
-        .where(Movie.is_featured == True, Movie.is_active == True)
-        .order_by(Movie.display_order, Movie.id)
-        .offset(offset)
-        .limit(page_size)
-    )
-    items = result.scalars().all()
-
-    return PaginationResult(
-        items=items,
-        total_count=total_count,
-        page=page,
-        page_size=page_size,
-        total_pages=total_pages,
-    )
-
-
 async def search_movies(
     session: AsyncSession,
     query: str,
@@ -233,39 +163,6 @@ async def get_movie_by_id(session: AsyncSession, movie_id: int) -> Movie | None:
         select(Movie).where(Movie.id == movie_id, Movie.is_active == True)
     )
     return result.scalar_one_or_none()
-
-
-async def get_catalogue_page_size(session: AsyncSession) -> int:
-    """Get catalogue page size from settings table, default 20."""
-    result = await session.execute(
-        select(Setting.value).where(Setting.key == "catalogue_page_size")
-    )
-    value = result.scalar_one_or_none()
-    if value and value.isdigit():
-        return int(value)
-    return 20
-
-
-async def get_movies_per_row(session: AsyncSession) -> int:
-    """Get movies per row from settings table, default 2."""
-    result = await session.execute(
-        select(Setting.value).where(Setting.key == "movies_per_row")
-    )
-    value = result.scalar_one_or_none()
-    if value and value.isdigit():
-        return int(value)
-    return 2
-
-
-async def get_default_search_bot_url(session: AsyncSession) -> str:
-    """Get default search bot URL from settings table."""
-    result = await session.execute(
-        select(Setting.value).where(Setting.key == "default_search_bot_url")
-    )
-    value = result.scalar_one_or_none()
-    if value:
-        return value
-    return "https://t.me/MovieSearchBot"
 
 
 async def get_catalogue_display_settings(session: AsyncSession) -> tuple[int, int]:
@@ -365,28 +262,4 @@ async def get_movie_media_info(session: AsyncSession, movie_id: int) -> dict | N
     }
 
 
-async def get_movie_media_items(session: AsyncSession, movie_id: int) -> list[MediaItem]:
-    """Get all active uploaded MediaItem files/parts for a movie, ordered by sort_order then id."""
-    result = await session.execute(
-        select(MediaItem)
-        .where(MediaItem.movie_id == movie_id, MediaItem.is_active == True)
-        .order_by(MediaItem.sort_order, MediaItem.id)
-    )
-    return list(result.scalars().all())
 
-
-async def get_media_item_by_id(
-    session: AsyncSession, media_item_id: int, movie_id: int
-) -> MediaItem | None:
-    """Get a single active MediaItem belonging to an active movie."""
-    result = await session.execute(
-        select(MediaItem)
-        .join(Movie, MediaItem.movie_id == Movie.id)
-        .where(
-            MediaItem.id == media_item_id,
-            MediaItem.movie_id == movie_id,
-            MediaItem.is_active == True,
-            Movie.is_active == True,
-        )
-    )
-    return result.scalar_one_or_none()

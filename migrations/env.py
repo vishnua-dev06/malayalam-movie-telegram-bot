@@ -6,7 +6,6 @@ import asyncio
 import os
 from logging.config import fileConfig
 
-import info  # noqa: F401 - load fallback environment variables for migrations
 
 from alembic import context
 from sqlalchemy import pool
@@ -82,3 +81,4 @@ if context.is_offline_mode():
     run_migrations_offline()
 else:
     run_migrations_online()
+

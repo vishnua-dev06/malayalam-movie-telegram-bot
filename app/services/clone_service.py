@@ -8,7 +8,6 @@ continuation or broadcast. Clone traffic runs in a separate OS process.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -156,12 +155,4 @@ async def deactivate_active_clone(session: AsyncSession) -> tuple[bool, str]:
     return True, f"@{active.bot_username or active.display_name} has been stopped."
 
 
-def active_clone_dict(row: BotInstance) -> dict[str, Any]:
-    return {
-        "id": row.id,
-        "bot_id": row.bot_id,
-        "username": row.bot_username,
-        "display_name": row.display_name,
-        "token_encrypted": row.bot_token_encrypted,
-        "active": row.is_active,
-    }
+

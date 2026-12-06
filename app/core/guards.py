@@ -10,7 +10,7 @@ from aiogram.filters import BaseFilter
 from aiogram.types import Message
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import AdminPermission, AdminRole
+from app.core.constants import AdminPermission
 from app.core.logging import get_logger
 from app.database.connection import get_session
 from app.database.models.admin import Admin
@@ -46,23 +46,6 @@ class HasPermissionFilter(BaseFilter):
             return False
         async with get_session() as session:
             return await admin_service.has_permission(session, user.id, self.permission)
-
-
-class HasRoleFilter(BaseFilter):
-    """Aiogram filter requiring at least the specified AdminRole."""
-
-    def __init__(self, min_role: AdminRole) -> None:
-        self.min_role = min_role
-
-    async def __call__(self, event: Message) -> bool:
-        user = event.from_user
-        if user is None:
-            return False
-        async with get_session() as session:
-            admin = await admin_service.get_admin(session, user.id, include_inactive=False)
-            if admin is None:
-                return False
-            return admin.at_least(self.min_role)
 
 
 async def guard_admin(
@@ -115,3 +98,4 @@ async def guard_admin(
         return None
 
     return admin
+

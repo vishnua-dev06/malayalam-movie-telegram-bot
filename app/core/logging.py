@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import logging
 import sys
-from typing import Iterable
-
-REDACTED = "***REDACTED***"
 
 # Substrings that must never appear in log output, at any level.
 _SENSITIVE_MARKERS: tuple[str, ...] = ("token", "password", "secret", "authorization", "api_key")
@@ -57,14 +54,4 @@ def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(name)
 
 
-def redact(value: str | None) -> str:
-    """Explicit redaction helper for places where a value might leak."""
-    return REDACTED if value else ""
 
-
-def safe_extra(pairs: Iterable[tuple[str, object]]) -> dict[str, object]:
-    """Filter key/value pairs so sensitive-looking keys never reach logs."""
-    return {
-        key: (REDACTED if any(m in key.lower() for m in _SENSITIVE_MARKERS) else value)
-        for key, value in pairs
-    }

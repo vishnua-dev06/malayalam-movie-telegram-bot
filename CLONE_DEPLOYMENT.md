@@ -39,17 +39,9 @@ existing PostgreSQL database.
 - Telegram file IDs belong to a bot. The shared storage-channel copy fallback
   is what allows another bot to send the same catalogue files.
 
-## Server setup
+## Setup notes
 
-Back up the database and source first. Install the updated source, then:
-
-1. Run `alembic upgrade head` from `/opt/malayalam-movie-bot`.
-2. Install `deploy/systemd/malayalam-movie-bot.service.d/clone.conf` as
-   `/etc/systemd/system/malayalam-movie-bot.service.d/clone.conf`.
-3. Install `deploy/systemd/malayalam-movie-clone-supervisor.service` as
-   `/etc/systemd/system/malayalam-movie-clone-supervisor.service`.
-4. Reload systemd, restart `malayalam-movie-bot.service`, then enable and start
-   `malayalam-movie-clone-supervisor.service`.
+Back up the database first and apply migration 017 before activating a clone.
 
 The controller remains the private admin bot. Do not configure the clone token
 in `.env`; it is entered in the private `/clone` flow, encrypted in the
@@ -105,3 +97,4 @@ backoff (5 s up to 5 min, reset after a run of at least 60 s), and logs the exit
 code. The clone refuses to start if its stored token belongs to the main bot or
 does not match its registered bot id. The clone process uses a small database
 pool (3 + 2 overflow) because it shares the instance and database limits.
+

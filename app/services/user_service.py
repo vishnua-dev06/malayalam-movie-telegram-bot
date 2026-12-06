@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from aiogram.types import User as TelegramUser
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from app.core.logging import get_logger
 from app.database.base import utcnow
@@ -47,16 +47,6 @@ async def upsert_user(telegram_user: TelegramUser) -> User:
         return user
 
 
-async def touch_user(telegram_id: int) -> None:
-    """Update last_active_at without a full fetch."""
-    factory = get_session_factory()
-    async with factory() as session:
-        await session.execute(
-            update(User).where(User.telegram_id == telegram_id).values(last_active_at=utcnow())
-        )
-        await session.commit()
-
-
 async def is_blocked(telegram_id: int) -> bool:
     factory = get_session_factory()
     async with factory() as session:
@@ -64,3 +54,4 @@ async def is_blocked(telegram_id: int) -> bool:
             select(User.is_blocked).where(User.telegram_id == telegram_id)
         )
         return bool(result.scalar_one_or_none())
+

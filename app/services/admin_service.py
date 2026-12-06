@@ -53,19 +53,6 @@ async def has_permission(
     return admin.has_permission(permission)
 
 
-async def get_admin_role(
-    session: AsyncSession, telegram_id: int
-) -> AdminRole | None:
-    """Return AdminRole enum for active admin, or None."""
-    admin = await get_admin(session, telegram_id, include_inactive=False)
-    if admin is None:
-        return None
-    try:
-        return AdminRole(admin.role)
-    except ValueError:
-        return None
-
-
 async def is_owner(session: AsyncSession, telegram_id: int) -> bool:
     """True if telegram_id belongs to an active OWNER admin."""
     admin = await get_admin(session, telegram_id, include_inactive=False)
@@ -374,3 +361,4 @@ async def get_catalogue_stats(session: AsyncSession) -> dict[str, int]:
         "users": user_count,
         "active_admins": admin_count,
     }
+

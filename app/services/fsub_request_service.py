@@ -131,12 +131,6 @@ async def cleanup_expired_requests(session: AsyncSession) -> int:
     await session.commit()
     return result.rowcount or 0
 
-async def is_join_request_confirmed(session: AsyncSession, telegram_id: int, channel_id: int, session_id: str) -> bool:
-    row = (await session.execute(select(FSubPendingRequest.id).where(
-        FSubPendingRequest.telegram_id == telegram_id, FSubPendingRequest.channel_id == channel_id,
-        FSubPendingRequest.session_id == session_id, FSubPendingRequest.state == "CONFIRMED"))).scalar_one_or_none()
-    return row is not None
-
 async def get_all_fsub_message_ids(session: AsyncSession, telegram_id: int, session_id: str) -> list[int]:
     rows = (await session.execute(select(FSubPendingRequest.request_message_id).where(
         FSubPendingRequest.telegram_id == telegram_id, FSubPendingRequest.session_id == session_id,
@@ -405,32 +399,6 @@ async def create_outbox_item(session: AsyncSession, telegram_id: int, session_id
     return outbox_id
 
 
-async def get_pending_outbox_items(session: AsyncSession, limit: int = 100) -> list[dict[str, Any]]:
-    """Get pending outbox items awaiting processing.
-
-    These are requests that were persisted before a crash and need to be
-    re-processed.
-    """
-    result = await session.execute(select(FSubOutbox).where(
-        FSubOutbox.state == "PENDING",
-    ).limit(limit))
-    rows = result.scalars().all()
-    items = []
-    for row in rows:
-        try:
-            channel_ids = set(json.loads(row.channel_ids))
-        except (json.JSONDecodeError, TypeError):
-            channel_ids = set()
-        items.append({
-            "outbox_id": row.outbox_id,
-            "telegram_id": row.telegram_id,
-            "session_id": row.session_id,
-            "original_request": _json_object(row.original_request),
-            "channel_ids": channel_ids,
-        })
-    return items
-
-
 async def mark_outbox_processed(session: AsyncSession, outbox_id: str) -> bool:
     """Mark an outbox item as processed.
 
@@ -450,14 +418,4 @@ async def mark_outbox_processed(session: AsyncSession, outbox_id: str) -> bool:
     await session.commit()
     return changed
 
-async def get_original_request(session: AsyncSession, telegram_id: int, session_id: str) -> dict[str, Any] | None:
-    raw = (await session.execute(select(FSubPendingRequest.original_request).where(
-        FSubPendingRequest.telegram_id == telegram_id, FSubPendingRequest.channel_id == 0,
-        FSubPendingRequest.session_id == session_id, FSubPendingRequest.completed_at.is_(None),
-        FSubPendingRequest.expires_at > utcnow()))).scalar_one_or_none()
-    if not raw:
-        return None
-    try:
-        return json.loads(raw)
-    except (TypeError, json.JSONDecodeError):
-        return None
+
