@@ -29,7 +29,15 @@ class RateLimitedAiohttpSession(AiohttpSession):
     ) -> None:
         # Keep idle HTTPS connections around longer than aiohttp's short
         # default so the first reply after a quiet period can reuse TLS.
-        super().__init__(keepalive_timeout=60)
+        # AiohttpSession forwards constructor kwargs to BaseSession, which does
+        # not accept aiohttp connector options such as keepalive_timeout. Set
+        # the option on the connector configuration instead. Keep the fallback
+        # so aiogram versions with a different connector implementation still
+        # start safely (they simply retain their default idle timeout).
+        super().__init__()
+        connector_init = getattr(self, "_connector_init", None)
+        if isinstance(connector_init, dict):
+            connector_init["keepalive_timeout"] = 60
         self._request_interval = 1.0 / max(1.0, requests_per_second)
         self._max_retry_after_retries = max(0, max_retry_after_retries)
         self._pace_lock = asyncio.Lock()
