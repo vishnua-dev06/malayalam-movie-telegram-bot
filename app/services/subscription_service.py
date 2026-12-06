@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
@@ -89,39 +90,6 @@ class SubscriptionCheckResult:
     missing_channels: list[FSubChannel]
     api_error: bool = False
     error_message: str | None = None
-
-
-async def get_configured_channels(session: AsyncSession) -> list[FSubChannel]:
-    """Return active Force Subscribe channels (up to 2), ordered by slot."""
-    res = await session.execute(
-        select(Setting).where(Setting.key.in_(_ALL_FSUB_KEYS))
-    )
-    rows = {row.key: (row.value or "").strip() for row in res.scalars().all()}
-
-    channels: list[FSubChannel] = []
-    for slot in (1, 2):
-        id_key, title_key, url_key = _SLOT_KEYS[slot]
-        raw_id = rows.get(id_key, "")
-        url = rows.get(url_key, "")
-        title = rows.get(title_key, "") or f"Channel {slot}"
-        if not raw_id or not url:
-            continue
-        try:
-            channel_id = int(raw_id)
-        except ValueError:
-            logger.warning("Invalid stored FSub channel id for slot %s: %r", slot, raw_id)
-            continue
-        if channel_id >= 0:
-            continue
-        channels.append(
-            FSubChannel(
-                slot=slot,
-                channel_id=channel_id,
-                title=title,
-                invite_url=url,
-            )
-        )
-    return channels
 
 
 async def create_request_join_link(bot: Bot, channel_id: int) -> str | None:
@@ -486,23 +454,33 @@ async def check_user_subscription(
     if not channels:
         return SubscriptionCheckResult(is_subscribed=True, missing_channels=[])
 
-    missing: list[FSubChannel] = []
     requested_channel_ids = requested_channel_ids or set()
-    for channel in channels:
-        # Telegram reports a pending join request as "left". Treat its
-        # persisted confirmation as satisfied so FSub is not repeated.
-        if channel.channel_id in requested_channel_ids:
-            continue
+
+    # Check all required channels in parallel. Telegram API latency dominates
+    # this path, and there are at most two channels; serial awaits needlessly
+    # add one full network round trip for the second channel.
+    channels_to_check = [
+        channel for channel in channels
+        if channel.channel_id not in requested_channel_ids
+    ]
+
+    async def fetch_member(channel: FSubChannel) -> Any:
         try:
-            member = await bot.get_chat_member(
+            return await bot.get_chat_member(
                 chat_id=channel.channel_id, user_id=user_id
             )
-        except TelegramAPIError as exc:
+        except Exception as exc:
+            return exc
+
+    results = await asyncio.gather(*(fetch_member(channel) for channel in channels_to_check))
+    missing: list[FSubChannel] = []
+    for channel, member in zip(channels_to_check, results):
+        if isinstance(member, TelegramAPIError):
             logger.warning(
                 "FSub membership check API error: user_id=%s channel_id=%s err=%s",
                 user_id,
                 channel.channel_id,
-                exc,
+                member,
             )
             return SubscriptionCheckResult(
                 is_subscribed=False,
@@ -510,12 +488,12 @@ async def check_user_subscription(
                 api_error=True,
                 error_message="Subscription verification is temporarily unavailable. Please try again shortly.",
             )
-        except Exception as exc:
+        if isinstance(member, Exception):
             logger.error(
                 "FSub membership check unexpected error: user_id=%s channel_id=%s err=%s",
                 user_id,
                 channel.channel_id,
-                exc,
+                member,
                 exc_info=True,
             )
             return SubscriptionCheckResult(
@@ -582,5 +560,6 @@ async def get_fsub_request_counts(
         .group_by(FSubPendingRequest.channel_id)
     )).all()
     return {int(channel_id): int(count) for channel_id, count in rows}
+
 
 
