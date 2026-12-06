@@ -1,8 +1,0 @@
-[build]
-builder = "DOCKERFILE"
-dockerfilePath = "Dockerfile"
-
-[deploy]
-startCommand = "python clone_supervisor.py"
-restartPolicyType = "ALWAYS"
-numReplicas = 1
