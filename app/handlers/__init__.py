@@ -38,6 +38,7 @@ def setup_routers() -> Router:
         subscription.router,
         subscription.admin_router,
         admin_runtime.router,
+        admin_runtime.broadcast_router,
         admin.router,
         admin_pending_approval.router,
         admin_movie.router,
@@ -71,7 +72,7 @@ def setup_public_routers() -> Router:
     root = Router(name="public")
     for child in (
         subscription.router, movie_request.router, basic.router, basic.ping_router,
-        admin_runtime.clone_status_router, menu.router, years.router, movies.router,
+        admin_runtime.clone_status_router, admin_runtime.broadcast_router, menu.router, years.router, movies.router,
     ):
         child._parent_router = None
         root.include_router(child)
@@ -87,6 +88,7 @@ def setup_controller_routers() -> Router:
         channel_upload.router,
         subscription.admin_router,
         admin_runtime.router,
+        admin_runtime.broadcast_router,
         admin.router,
         admin_pending_approval.router,
         admin_movie.router,

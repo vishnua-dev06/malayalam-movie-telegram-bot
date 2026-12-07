@@ -46,6 +46,7 @@ from app.services.runtime_settings_service import (
 )
 logger = get_logger(__name__)
 router = Router(name="admin_runtime")
+broadcast_router = Router(name="broadcast")
 clone_status_router = Router(name="clone_broadcast_status")
 _broadcast_monitor_task: asyncio.Task | None = None
 
@@ -289,7 +290,7 @@ async def cmd_endcaption(message: Message, command: CommandObject) -> None:
     await message.answer("✅ End caption updated." if value else "✅ End caption disabled.")
 
 
-@router.message(Command("broadcast"))
+@broadcast_router.message(Command("broadcast"))
 async def cmd_broadcast(message: Message, command: CommandObject) -> None:
     """Create a broadcast draft from command text or a replied-to message."""
     if message.from_user is None:
@@ -404,7 +405,7 @@ async def cmd_broadcast(message: Message, command: CommandObject) -> None:
     await message.answer(preview_text, reply_markup=keyboard)
 
 
-@router.callback_query(F.data.startswith("broadcast:confirm:"))
+@broadcast_router.callback_query(F.data.startswith("broadcast:confirm:"))
 async def callback_confirm_broadcast(query: CallbackQuery) -> None:
     if query.from_user is None or query.message is None:
         return
@@ -437,7 +438,7 @@ async def callback_confirm_broadcast(query: CallbackQuery) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("broadcast:cancel:"))
+@broadcast_router.callback_query(F.data.startswith("broadcast:cancel:"))
 async def callback_cancel_broadcast(query: CallbackQuery) -> None:
     if query.from_user is None or query.message is None:
         return
@@ -478,22 +479,22 @@ async def _change_broadcast_state(message: Message, target: str) -> None:
         enqueue_admin_log(message.bot, f"📣 Broadcast state changed to <b>{target}</b> by an admin.")
 
 
-@router.message(Command("broadcast_pause"))
+@broadcast_router.message(Command("broadcast_pause"))
 async def cmd_broadcast_pause(message: Message) -> None:
     await _change_broadcast_state(message, "PAUSED")
 
 
-@router.message(Command("broadcast_resume"))
+@broadcast_router.message(Command("broadcast_resume"))
 async def cmd_broadcast_resume(message: Message) -> None:
     await _change_broadcast_state(message, "RUNNING")
 
 
-@router.message(Command("broadcast_cancel"))
+@broadcast_router.message(Command("broadcast_cancel"))
 async def cmd_broadcast_cancel(message: Message) -> None:
     await _change_broadcast_state(message, "CANCELLED")
 
 
-@router.message(Command("broadcast_status"))
+@broadcast_router.message(Command("broadcast_status"))
 async def cmd_broadcast_status(message: Message) -> None:
     if message.from_user is None:
         return
@@ -510,7 +511,7 @@ async def cmd_broadcast_status(message: Message) -> None:
     await message.answer(_broadcast_report(status, _broadcast_elapsed_seconds(status)))
 
 
-@router.message(Command("setskip"))
+@broadcast_router.message(Command("setskip"))
 async def cmd_setskip(message: Message, command: CommandObject) -> None:
     """Skip the next N pending recipients on a paused campaign."""
     if message.from_user is None:
