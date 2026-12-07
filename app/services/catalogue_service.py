@@ -11,7 +11,7 @@ from typing import Sequence
 from sqlalchemy import event, select, func, or_, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session
-from sqlalchemy.orm import noload
+from sqlalchemy.orm import load_only, noload
 
 from app.database.models import Category, MediaItem, Movie, MovieLink, Setting
 from app.core.logging import get_logger
@@ -19,7 +19,7 @@ from app.services.cache_support import is_postgresql_session
 
 logger = get_logger(__name__)
 
-_CATALOGUE_CACHE_TTL_SECONDS = 8.0
+_CATALOGUE_CACHE_TTL_SECONDS = 30.0
 _CATALOGUE_CACHE_MAX_ENTRIES = 512
 _catalogue_cache: OrderedDict[tuple, tuple[float, object]] = OrderedDict()
 _CACHE_MISS = object()
@@ -126,6 +126,66 @@ async def get_available_years(session: AsyncSession, category_id: int) -> list[i
     return [row[0] for row in result.all()]
 
 
+async def _run_paginated_movie_query(
+    session: AsyncSession,
+    *,
+    where_clauses: tuple,
+    order_by: tuple,
+    list_options: tuple,
+    page: int,
+    page_size: int,
+) -> PaginationResult:
+    """Execute a paginated Movie query with a single window-count roundtrip when in range."""
+    page = max(1, page)
+    offset = (page - 1) * page_size
+    result = await session.execute(
+        select(Movie, func.count().over().label("_total_count"))
+        .options(*list_options)
+        .where(*where_clauses)
+        .order_by(*order_by)
+        .offset(offset)
+        .limit(page_size)
+    )
+    rows = result.all()
+
+    if rows:
+        total_count = int(rows[0][1] or 0)
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        items = [row[0] for row in rows]
+    elif page == 1:
+        total_count = 0
+        total_pages = 1
+        items = []
+    else:
+        count_result = await session.execute(
+            select(func.count(Movie.id)).where(*where_clauses)
+        )
+        total_count = count_result.scalar() or 0
+        total_pages = max(1, (total_count + page_size - 1) // page_size)
+        page = min(page, total_pages)
+        if total_count == 0:
+            items = []
+        else:
+            clamped_offset = (page - 1) * page_size
+            clamped_res = await session.execute(
+                select(Movie)
+                .options(*list_options)
+                .where(*where_clauses)
+                .order_by(*order_by)
+                .offset(clamped_offset)
+                .limit(page_size)
+            )
+            items = clamped_res.scalars().all()
+
+    return PaginationResult(
+        items=items,
+        total_count=total_count,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+    )
+
+
 @_cached_catalogue_result
 async def get_movies_by_category_and_year(
     session: AsyncSession,
@@ -134,41 +194,21 @@ async def get_movies_by_category_and_year(
     page: int = 1,
     page_size: int = 20,
 ) -> PaginationResult:
-    """Get paginated movies for a category and year."""
-    # Count total
-    count_result = await session.execute(
-        select(func.count(Movie.id)).where(
+    """Get paginated movies for a category and year in a single query when in range."""
+    return await _run_paginated_movie_query(
+        session,
+        where_clauses=(
             Movie.category_id == category_id,
             Movie.release_year == year,
             Movie.is_active == True,
-        )
-    )
-    total_count = count_result.scalar() or 0
-    total_pages = max(1, (total_count + page_size - 1) // page_size)
-    page = max(1, min(page, total_pages))
-
-    # Get items (noload("*") avoids unnecessary selectin queries for links/media/category)
-    offset = (page - 1) * page_size
-    result = await session.execute(
-        select(Movie)
-        .options(noload("*"))
-        .where(
-            Movie.category_id == category_id,
-            Movie.release_year == year,
-            Movie.is_active == True,
-        )
-        .order_by(Movie.display_order, Movie.id)
-        .offset(offset)
-        .limit(page_size)
-    )
-    items = result.scalars().all()
-
-    return PaginationResult(
-        items=items,
-        total_count=total_count,
+        ),
+        order_by=(Movie.display_order, Movie.id),
+        list_options=(
+            noload("*"),
+            load_only(Movie.id, Movie.title, Movie.release_year, Movie.display_order),
+        ),
         page=page,
         page_size=page_size,
-        total_pages=total_pages,
     )
 
 
@@ -198,6 +238,10 @@ async def search_movies(
     offset = (page - 1) * page_size
     result = await session.execute(
         select(Movie)
+        .options(
+            noload("*"),
+            load_only(Movie.id, Movie.title, Movie.release_year),
+        )
         .where(
             Movie.is_active == True,
             or_(

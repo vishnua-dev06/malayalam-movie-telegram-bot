@@ -138,20 +138,17 @@ async def _open_category_years(
         )
         return
 
-    await state.update_data(
-        NavigationContext(
-            current_state="browsing_year",
-            category_slug=category.slug,
-            category_id=category.id,
-            category_name=category.name,
-            page=1,
-        ).to_dict()
+    nav = NavigationContext(
+        current_state="browsing_year",
+        category_slug=category.slug,
+        category_id=category.id,
+        category_name=category.name,
+        page=1,
     )
-    await state.set_state(CatalogueStates.BROWSING_YEAR)
 
     from app.handlers.years import show_years
 
-    await show_years(message, state, page=1)
+    await show_years(message, state, page=1, nav=nav)
 
 
 @router.message(

@@ -53,6 +53,7 @@ def get_movie_list_keyboard(
     category_slug: str = "",
     year: int = 0,
     movies_per_row: int = 2,
+    pairs: Sequence[tuple[str, Movie]] | None = None,
 ) -> ReplyKeyboardMarkup:
     """Create ReplyKeyboardMarkup for category/year movie list.
 
@@ -63,7 +64,8 @@ def get_movie_list_keyboard(
     - Bottom row: [⬅️ Go Back] (standalone)
     """
     per_row = max(1, min(movies_per_row, 3))
-    pairs, _ = build_movie_button_map(pagination.items)
+    if pairs is None:
+        pairs, _ = build_movie_button_map(pagination.items)
 
     keyboard: list[list[KeyboardButton]] = [[KeyboardButton(text=BTN_GO_BACK)]]
 

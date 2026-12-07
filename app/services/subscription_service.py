@@ -26,7 +26,7 @@ logger = get_logger(__name__)
 SUBSCRIBED_STATUSES: frozenset[str] = frozenset({"member", "administrator", "creator"})
 ADMIN_BOT_STATUSES: frozenset[str] = frozenset({"administrator", "creator"})
 FSUB_REQUEST_STATUS_TTL = timedelta(hours=24)
-FSUB_CONFIG_CACHE_TTL_SECONDS = 8.0
+FSUB_CONFIG_CACHE_TTL_SECONDS = 30.0
 _fsub_config_cache: tuple[float, tuple["FSubChannel", ...]] | None = None
 
 _SLOT_KEYS: dict[int, tuple[str, str, str]] = {

@@ -92,10 +92,16 @@ def safe_html_text(value: str | None, max_rendered_length: int) -> str:
     return best
 
 
-async def show_movies(message: Message, state: FSMContext, page: int = 1) -> None:
+async def show_movies(
+    message: Message,
+    state: FSMContext,
+    page: int = 1,
+    nav: NavigationContext | None = None,
+) -> None:
     """Show paginated movie list for category and year using Reply Keyboard."""
-    data = await state.get_data()
-    nav = NavigationContext.from_dict(data)
+    if nav is None:
+        data = await state.get_data()
+        nav = NavigationContext.from_dict(data)
 
     if nav.category_slug == "search" and nav.search_query:
         await show_search_results(message, state, nav.search_query, page=page)
@@ -154,7 +160,7 @@ async def show_movies(message: Message, state: FSMContext, page: int = 1) -> Non
         )
         return
 
-    _, displayed_movies = build_movie_button_map(pagination.items)
+    pairs, displayed_movies = build_movie_button_map(pagination.items)
 
     await state.update_data(
         NavigationContext(
@@ -176,7 +182,7 @@ async def show_movies(message: Message, state: FSMContext, page: int = 1) -> Non
     await message.answer(
         header,
         reply_markup=get_movie_list_keyboard(
-            pagination, nav.category_slug or "", nav.year, movies_per_row
+            pagination, nav.category_slug or "", nav.year, movies_per_row, pairs=pairs
         ),
     )
 
@@ -218,7 +224,7 @@ async def show_search_results(
         )
         return
 
-    _, displayed_movies = build_movie_button_map(pagination.items)
+    pairs, displayed_movies = build_movie_button_map(pagination.items)
     await state.update_data(
         NavigationContext(
             current_state="browsing_movies", category_slug="search", category_id=0,
@@ -235,7 +241,9 @@ async def show_search_results(
         header += f"\nPage {pagination.page}/{pagination.total_pages}"
     await message.answer(
         header,
-        reply_markup=get_movie_list_keyboard(pagination, "search", 0, movies_per_row),
+        reply_markup=get_movie_list_keyboard(
+            pagination, "search", 0, movies_per_row, pairs=pairs
+        ),
     )
 
 
@@ -399,7 +407,7 @@ async def handle_movies_back_to_years(message: Message, state: FSMContext) -> No
         return
     from app.handlers.years import show_years
 
-    await show_years(message, state, page=1)
+    await show_years(message, state, page=1, nav=nav)
 
 
 @router.message(

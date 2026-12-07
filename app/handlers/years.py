@@ -29,10 +29,16 @@ router = Router(name="years")
 YEAR_PAGE_SIZE = 12
 
 
-async def show_years(message: Message, state: FSMContext, page: int = 1) -> None:
+async def show_years(
+    message: Message,
+    state: FSMContext,
+    page: int = 1,
+    nav: NavigationContext | None = None,
+) -> None:
     """Show available release years for the selected category using Reply Keyboard."""
-    data = await state.get_data()
-    nav = NavigationContext.from_dict(data)
+    if nav is None:
+        data = await state.get_data()
+        nav = NavigationContext.from_dict(data)
 
     if not nav.category_id:
         from app.handlers.menu import return_to_main_menu
@@ -49,6 +55,19 @@ async def show_years(message: Message, state: FSMContext, page: int = 1) -> None
             years = await get_available_years(session, nav.category_id)
     except Exception as exc:
         logger.error("Failed loading years for category_id=%s: %s", nav.category_id, exc, exc_info=True)
+        # Keep the reply keyboard's handler active even when the database is
+        # temporarily unavailable. This screen can be entered directly from
+        # the menu or from the movie list, so don't rely on the caller's state.
+        error_nav = NavigationContext(
+            current_state="browsing_year",
+            category_slug=nav.category_slug,
+            category_id=nav.category_id,
+            category_name=nav.category_name,
+            page=1,
+            displayed_years={},
+        )
+        await state.update_data(error_nav.to_dict())
+        await state.set_state(CatalogueStates.BROWSING_YEAR)
         await message.answer(
             "⚠️ Unable to load release years right now. Tap ⬅️ Go Back to return.",
             reply_markup=get_year_keyboard([], nav.category_slug or "", page=1),
@@ -157,9 +176,6 @@ async def handle_year_selection(message: Message, state: FSMContext) -> None:
     nav.page = 1
     nav.displayed_movies = {}
 
-    await state.update_data(nav.to_dict())
-    await state.set_state(CatalogueStates.BROWSING_MOVIES)
-
     from app.handlers.movies import show_movies
 
-    await show_movies(message, state, page=1)
+    await show_movies(message, state, page=1, nav=nav)
