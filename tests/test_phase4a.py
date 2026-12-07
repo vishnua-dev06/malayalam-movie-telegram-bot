@@ -572,9 +572,9 @@ async def test_audit_log_event_recording():
 
 def test_audit_log_scrubs_secrets():
     """Audit logging automatically redacts bot tokens."""
-    dirty_text = "Failed with token: 123456789:AAHmu7ZfuXzOmvjS6SHoNcx8nER4-d4xUkY on line 4"
+    dirty_text = "Failed with token: 123456789:AAE_example_token_value_0123456789 on line 4"
     clean_text = audit_service.sanitize_details(dirty_text)
-    assert "AAHmu7ZfuXzOmvjS6SHoNcx8nER4-d4xUkY" not in clean_text
+    assert "AAE_example_token_value_0123456789" not in clean_text
     assert "[REDACTED_BOT_TOKEN]" in clean_text
 
 
