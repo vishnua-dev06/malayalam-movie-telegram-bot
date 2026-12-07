@@ -1,17 +1,13 @@
-"""Regressions for typed movie search and its reply-keyboard pagination."""
+"""Regressions verifying user-facing text movie search has been removed."""
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from app.handlers import movies
-from app.keyboards.movie_list import get_movie_list_keyboard
-from app.services.catalogue_service import PaginationResult
-from app.states.catalogue import NavigationContext
+from app.handlers import menu, movies
 
 
 class FakeState:
@@ -30,41 +26,22 @@ class FakeState:
 
 
 @pytest.mark.asyncio
-async def test_typed_search_uses_pagination_result_and_saves_query():
-    movie = SimpleNamespace(id=42, title="Premalu", release_year=2024)
-    result = PaginationResult(
-        items=[movie], total_count=1, page=1, page_size=20, total_pages=1
-    )
-
-    @asynccontextmanager
-    async def fake_session():
-        yield object()
-
-    message = SimpleNamespace(answer=AsyncMock())
-    state = FakeState()
-    with (
-        patch.object(movies, "get_session", fake_session),
-        patch.object(movies.subscription_service, "get_auto_filter_enabled", AsyncMock(return_value=True)),
-        patch.object(movies, "get_catalogue_display_settings", AsyncMock(return_value=(20, 2))),
-        patch.object(movies, "search_movies", AsyncMock(return_value=result)),
-    ):
-        await movies.show_search_results(message, state, "  Premalu  ")
-
-    nav = NavigationContext.from_dict(state.data)
-    assert nav.search_query == "Premalu"
-    assert nav.displayed_movies == {"🎬 Premalu (2024)": 42}
-    assert state.state == movies.CatalogueStates.BROWSING_MOVIES
-    markup = message.answer.await_args.kwargs["reply_markup"]
-    assert markup == get_movie_list_keyboard(result, "search", 0, 2)
+async def test_user_movie_search_handler_removed():
+    assert not hasattr(movies, "show_search_results")
 
 
 @pytest.mark.asyncio
-async def test_search_pagination_reuses_saved_query():
-    message = SimpleNamespace(answer=AsyncMock())
-    state = FakeState()
-    await state.update_data(
-        NavigationContext(category_slug="search", category_id=0, search_query="Premalu").to_dict()
+async def test_unrecognized_menu_text_prompts_menu_navigation_without_searching():
+    message = SimpleNamespace(
+        text="Premalu",
+        from_user=SimpleNamespace(id=1001),
+        bot=SimpleNamespace(_public_clone=True),
+        answer=AsyncMock(),
     )
-    with patch.object(movies, "show_search_results", new=AsyncMock()) as search:
-        await movies.show_movies(message, state, page=2)
-    search.assert_awaited_once_with(message, state, "Premalu", page=2)
+    state = FakeState()
+    with patch.object(menu, "_is_user_admin", AsyncMock(return_value=False)):
+        await menu.menu_unrecognized_input(message, state)
+
+    message.answer.assert_awaited_once()
+    reply_text = message.answer.await_args.args[0]
+    assert "menu buttons" in reply_text.lower()

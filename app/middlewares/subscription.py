@@ -38,6 +38,9 @@ class ForceSubscribeMiddleware(BaseMiddleware):
         if get_session is db_connection.get_session and db_connection._session_factory is None:
             return await handler(event, data)
         bot = data.get("bot") or event.bot
+        writer = getattr(bot, "_user_activity_writer", None)
+        if writer is not None:
+            writer.enqueue(event.from_user)
         try:
             async with get_session() as session:
                 channels, result = await subscription_service.verify_user_access(session, bot, event.from_user.id)

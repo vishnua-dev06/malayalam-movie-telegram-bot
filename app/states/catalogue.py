@@ -27,7 +27,6 @@ class NavigationContext:
         page: int = 1,
         displayed_years: dict[str, int] | None = None,
         displayed_movies: dict[str, int] | None = None,
-        search_query: str | None = None,
     ):
         self.current_state = current_state
         self.category_slug = category_slug
@@ -37,7 +36,6 @@ class NavigationContext:
         self.page = page
         self.displayed_years = displayed_years or {}
         self.displayed_movies = displayed_movies or {}
-        self.search_query = search_query
 
     def to_dict(self) -> dict:
         return {
@@ -49,7 +47,6 @@ class NavigationContext:
             "page": self.page,
             "displayed_years": self.displayed_years,
             "displayed_movies": self.displayed_movies,
-            "search_query": self.search_query,
         }
 
     @classmethod
@@ -63,7 +60,6 @@ class NavigationContext:
             page=data.get("page", 1),
             displayed_years=data.get("displayed_years") or {},
             displayed_movies=data.get("displayed_movies") or {},
-            search_query=data.get("search_query"),
         )
 
     def clear(self) -> None:
@@ -75,4 +71,3 @@ class NavigationContext:
         self.page = 1
         self.displayed_years = {}
         self.displayed_movies = {}
-        self.search_query = None

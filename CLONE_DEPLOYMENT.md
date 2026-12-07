@@ -11,7 +11,7 @@ memory. Keep the service to one instance/replica so it does not launch
 duplicate pollers.
 
 Keep the existing database URL and token encryption key configured, and apply
-migration 017 before activation. Set `CLONE_SUPERVISOR_ENABLED=false` only if
+migration 018 before activation. Set `CLONE_SUPERVISOR_ENABLED=false` only if
 you are running a separate clone supervisor service. Do not run both the
 embedded and separate supervisors against the same database.
 
@@ -31,7 +31,7 @@ existing PostgreSQL database.
 
 ## Requirements
 
-- Apply migration 017 before starting the updated services.
+- Apply migration 018 before starting the updated services.
 - Keep the existing `TOKEN_ENCRYPTION_KEY`; it is used to encrypt clone tokens.
 - Add each public clone as an administrator to the media storage channel and
   every configured Force Subscribe channel (including fallback channels). If a
@@ -41,7 +41,7 @@ existing PostgreSQL database.
 
 ## Setup notes
 
-Back up the database first and apply migration 017 before activating a clone.
+Back up the database first and apply migration 018 before activating a clone.
 
 The controller remains the private admin bot. Do not configure the clone token
 in `.env`; it is entered in the private `/clone` flow, encrypted in the
@@ -67,6 +67,22 @@ arguments contain only the database row ID, never a token.
 Users must press Start on the newly active bot. Existing Telegram file IDs may
 not work under another bot identity; the implementation falls back to copying
 the stored message from the shared storage channel.
+
+## Broadcasts
+
+Create and confirm campaigns from the private controller with `/broadcast`.
+Text commands send text. To send a copied Telegram message, reply to it with
+`/broadcast` (or `/broadcast 500` to skip the first 500 eligible recipients).
+The active clone worker sends to users who started that clone and stores each
+delivery result in the shared database. The controller edits its queued
+broadcast message with progress; `/broadcast_status` reports a snapshot, and
+admins can use `/status` on the clone for its eligible user count and current
+broadcast status.
+
+For replied-to media, the controller copies the source message into the
+configured `STORAGE_CHANNEL_ID`, then the clone copies it to users. Keep that
+channel private and add both bots as administrators with permission to
+copy/post messages. The staged copy is deleted after completion when possible.
 
 ## Operational notes
 

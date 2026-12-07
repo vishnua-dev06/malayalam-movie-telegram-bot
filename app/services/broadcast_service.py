@@ -6,9 +6,10 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import func, insert, literal, select, update
+from sqlalchemy import case, func, insert, literal, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.database.models.broadcast import BroadcastJob, BroadcastRecipient
 from app.database.models.bot_instance import BotInstance
 from app.database.models.user import User
@@ -19,7 +20,13 @@ BROADCAST_RECIPIENT_LEASE = timedelta(minutes=5)
 
 
 async def create_broadcast_draft(
-    session: AsyncSession, *, created_by: int, message_text: str
+    session: AsyncSession,
+    *,
+    created_by: int,
+    message_text: str,
+    skip_count: int = 0,
+    source_chat_id: int | None = None,
+    source_message_id: int | None = None,
 ) -> str:
     job_id = str(uuid.uuid4())
     session.add(
@@ -27,6 +34,9 @@ async def create_broadcast_draft(
             job_id=job_id,
             message_text=message_text,
             created_by=created_by,
+            skip_count=max(0, skip_count),
+            source_chat_id=source_chat_id,
+            source_message_id=source_message_id,
             status="DRAFT",
         )
     )
@@ -49,9 +59,7 @@ async def confirm_broadcast(session: AsyncSession, job_id: str) -> tuple[bool, s
     if active is not None:
         return False, "Another broadcast is already running or paused.", 0
 
-    recipient_query = select(
-        literal(job_id), User.telegram_id, literal("PENDING")
-    ).where(User.is_blocked.is_(False)).order_by(User.telegram_id)
+    eligible_users = select(User.telegram_id).where(User.is_blocked.is_(False))
     active_clone_start = await session.scalar(
         select(BotInstance.last_started_at).where(
             BotInstance.is_main_bot.is_(False),
@@ -59,7 +67,21 @@ async def confirm_broadcast(session: AsyncSession, job_id: str) -> tuple[bool, s
         ).limit(1)
     )
     if active_clone_start is not None:
-        recipient_query = recipient_query.where(User.last_active_at >= active_clone_start)
+        eligible_users = eligible_users.where(User.last_active_at >= active_clone_start)
+    elif get_settings().BOT_ROLE == "controller":
+        return False, "Activate the public clone before starting a broadcast.", 0
+    ranked_users = select(
+        User.telegram_id.label("telegram_id"),
+        func.row_number().over(order_by=User.telegram_id).label("position"),
+    ).where(User.telegram_id.in_(eligible_users)).subquery()
+    recipient_query = select(
+        literal(job_id),
+        ranked_users.c.telegram_id,
+        case(
+            (ranked_users.c.position <= max(0, job.skip_count), literal("SKIPPED")),
+            else_=literal("PENDING"),
+        ),
+    ).order_by(ranked_users.c.telegram_id)
     await session.execute(
         insert(BroadcastRecipient).from_select(
             ["job_id", "telegram_id", "status"], recipient_query
@@ -75,6 +97,17 @@ async def confirm_broadcast(session: AsyncSession, job_id: str) -> tuple[bool, s
     job.started_at = datetime.now(timezone.utc)
     await session.flush()
     return True, "Broadcast queued.", total
+
+
+async def get_broadcast_source(
+    session: AsyncSession, job_id: str
+) -> tuple[int, int] | None:
+    job = (await session.execute(
+        select(BroadcastJob).where(BroadcastJob.job_id == job_id)
+    )).scalar_one_or_none()
+    if job is None or job.source_chat_id is None or job.source_message_id is None:
+        return None
+    return job.source_chat_id, job.source_message_id
 
 
 async def cancel_broadcast_draft(session: AsyncSession, job_id: str) -> bool:
@@ -181,6 +214,7 @@ async def get_broadcast_status(session: AsyncSession) -> dict[str, Any] | None:
     return {
         "job_id": job.job_id,
         "status": job.status,
+        "started_at": job.started_at,
         "total": sum(counts.values()),
         "sent": counts.get("SENT", 0),
         "pending": counts.get("PENDING", 0),

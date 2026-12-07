@@ -70,12 +70,16 @@ async def run_broadcast_worker(
                 if job is not None and job.status == "RUNNING":
                     job_id = job.job_id
                     message_text = job.message_text
+                    source_chat_id = job.source_chat_id
+                    source_message_id = job.source_message_id
                     recipients = await claim_broadcast_batch(
                         session, job_id, limit=batch_size
                     )
                 else:
                     job_id = None
                     message_text = ""
+                    source_chat_id = None
+                    source_message_id = None
                     recipients = []
 
             if job_id and not recipients:
@@ -99,7 +103,14 @@ async def run_broadcast_worker(
                     async with gate:
                         if shutdown.is_set():
                             return recipient_id
-                        await _deliver_one(bot, job_id, recipient_id, message_text)
+                        await _deliver_one(
+                            bot,
+                            job_id,
+                            recipient_id,
+                            message_text,
+                            source_chat_id=source_chat_id,
+                            source_message_id=source_message_id,
+                        )
                         return None
 
                 outcomes = await asyncio.gather(*(_send_bounded(tid) for tid in recipients))
@@ -148,15 +159,30 @@ async def run_broadcast_worker(
     logger.info("Broadcast worker stopped")
 
 
-async def _deliver_one(bot: Bot, job_id: str, telegram_id: int, message_text: str) -> None:
+async def _deliver_one(
+    bot: Bot,
+    job_id: str,
+    telegram_id: int,
+    message_text: str,
+    *,
+    source_chat_id: int | None = None,
+    source_message_id: int | None = None,
+) -> None:
     for attempt in range(3):
         try:
-            await bot.send_message(
-                chat_id=telegram_id,
-                text=message_text,
-                parse_mode=None,
-                disable_web_page_preview=True,
-            )
+            if source_chat_id is not None and source_message_id is not None:
+                await bot.copy_message(
+                    chat_id=telegram_id,
+                    from_chat_id=source_chat_id,
+                    message_id=source_message_id,
+                )
+            else:
+                await bot.send_message(
+                    chat_id=telegram_id,
+                    text=message_text,
+                    parse_mode=None,
+                    disable_web_page_preview=True,
+                )
             break
         except TelegramForbiddenError:
             async with get_session() as session:

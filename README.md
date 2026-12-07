@@ -6,7 +6,7 @@ aiogram for Telegram updates.
 
 ## What it can do
 
-- Browse movies by category and release year, and search the catalogue.
+- Browse movies by category and release year using the menu buttons.
 - Deliver movie files stored in a Telegram channel.
 - Manage movie uploads and catalogue entries with admin tools.
 - Require channel membership and resume a user's previous action after joining.
@@ -103,6 +103,24 @@ The Railway setup uses separate controller and clone-supervisor services. Use
 the included service configuration files and follow
 [`RAILWAY_DEPLOYMENT.md`](RAILWAY_DEPLOYMENT.md). Keep each service at one
 replica.
+
+### Broadcast to clone users
+
+Start a broadcast from the private controller with
+`/broadcast your announcement`. To copy a Telegram message, reply to it with
+`/broadcast`; use `/broadcast 500` as the reply to skip the first 500 eligible
+users. Confirm the preview. The active clone sends the broadcast to users who
+have started that clone, and the controller updates the same message with live
+progress. `/broadcast_status` shows the latest progress from the controller;
+admins can also use `/status` on the clone to see its eligible user count and
+broadcast status.
+
+For replied-to media, the controller stages a copy in `STORAGE_CHANNEL_ID` and
+the clone copies it to recipients. Keep this channel private and add both bots
+as administrators with permission to post/copy messages. The staged message is
+removed after the campaign finishes when Telegram allows it. Apply the latest
+database migration (`alembic upgrade head`, currently revision 018) before
+using this feature.
 
 ### Production setup reminders
 

@@ -59,9 +59,6 @@ def _configured_at_key(slot: int) -> str:
     return f"fsub_channel_{slot}_configured_at"
 
 
-AUTO_FILTER_KEY = "auto_filter_enabled"
-
-
 def invalidate_fsub_config_cache() -> None:
     """Drop this process's FSub configuration snapshot immediately."""
     global _fsub_config_cache
@@ -77,21 +74,6 @@ def _invalidate_committed_fsub_settings(session: Session) -> None:
 @event.listens_for(Session, "after_rollback")
 def _clear_rolled_back_fsub_settings(session: Session) -> None:
     session.info.pop("fsub_config_changed", None)
-
-
-async def get_auto_filter_enabled(session: AsyncSession) -> bool:
-    result = await session.execute(select(Setting).where(Setting.key == AUTO_FILTER_KEY))
-    row = result.scalar_one_or_none()
-    return (row.value or "true").strip().lower() not in {"0", "false", "off", "no"} if row else True
-
-
-async def set_auto_filter_enabled(
-    session: AsyncSession, enabled: bool, actor_telegram_id: int
-) -> None:
-    value = "true" if enabled else "false"
-    await _upsert_setting(session, AUTO_FILTER_KEY, value, "Private typed movie search", actor_telegram_id)
-    await log_audit_event(session=session, actor_telegram_id=actor_telegram_id,
-        action="catalogue.set_auto_filter", success=True, details=f"Auto filter {'enabled' if enabled else 'disabled'}")
 
 
 @dataclass(frozen=True, slots=True)

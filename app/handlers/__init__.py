@@ -71,7 +71,7 @@ def setup_public_routers() -> Router:
     root = Router(name="public")
     for child in (
         subscription.router, movie_request.router, basic.router, basic.ping_router,
-        menu.router, years.router, movies.router,
+        admin_runtime.clone_status_router, menu.router, years.router, movies.router,
     ):
         child._parent_router = None
         root.include_router(child)

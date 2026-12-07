@@ -278,18 +278,11 @@ async def _resume_user_request(bot, telegram_id: int, original_request: dict[str
             from app.handlers.menu import menu_idle_back_or_cancel
             await menu_idle_back_or_cancel(fake, fsm)
         else:
-            # Try text-based movie search for normal text like "Premalu"
-            await _handle_text_movie_search(fake, fsm, text)
+            from app.handlers.menu import menu_unrecognized_input
+            await menu_unrecognized_input(fake, fsm)
     except Exception:
         logger.exception("Failed to resume FSub action for user=%s", telegram_id)
         raise
-
-
-async def _handle_text_movie_search(message: Message, state: FSMContext, query: str) -> None:
-    """Resume a typed movie search using the normal paginated search flow."""
-    from app.handlers.movies import show_search_results
-
-    await show_search_results(message, state, query, page=1)
 
 
 # User FSub Prompt Sending Helper
@@ -535,24 +528,6 @@ async def cmd_setcount2(message: Message, command: CommandObject) -> None:
     await _handle_set_fsub_threshold(message, 2, command)
 
 
-@admin_router.message(Command("autofilter"))
-async def cmd_autofilter(message: Message, command: CommandObject) -> None:
-    """Enable or disable private text-to-catalogue search."""
-    if message.from_user is None:
-        return
-    value = (command.args or "").strip().lower() if command else ""
-    if value not in {"on", "off"}:
-        await message.answer("Usage: <code>/autofilter on</code> or <code>/autofilter off</code>")
-        return
-    enabled = value == "on"
-    async with get_session() as session:
-        admin = await guard_admin(message, session, required_permission=AdminPermission.SETTINGS_MANAGE)
-        if admin is None:
-            return
-        await subscription_service.set_auto_filter_enabled(session, enabled, admin.telegram_id)
-    await message.answer(f"✅ Private text movie search {'enabled' if enabled else 'disabled'}.")
-
-
 @admin_router.message(Command("unfsub1"))
 async def cmd_unfsub1(message: Message) -> None:
     """Remove Force Subscribe Channel 1."""
@@ -579,7 +554,6 @@ async def cmd_fsubstatus(message: Message) -> None:
             return
 
         channels = await subscription_service.get_configured_channels(session)
-        auto_filter_enabled = await subscription_service.get_auto_filter_enabled(session)
         settings_rows = (
             await session.execute(
                 select(subscription_service.Setting).where(
@@ -600,7 +574,6 @@ async def cmd_fsubstatus(message: Message) -> None:
     lines = [
         "📢 <b>Force Subscribe Status</b>\n",
         f"🟢 <b>Status:</b> Active ({len(channels)} channel(s) required)\n",
-        f"🔎 <b>Private text search:</b> {'enabled' if auto_filter_enabled else 'disabled'}\n",
     ]
     for ch in channels:
         secondary_id = setting_values.get(f"fsub_channel_{ch.slot}_secondary_id", "")
@@ -617,7 +590,6 @@ async def cmd_fsubstatus(message: Message) -> None:
         "Configure fallback with <code>/2sub1</code> or <code>/2sub2</code>, "
         "and threshold with <code>/setcount1</code> or <code>/setcount2</code>."
     )
-    lines.append("Toggle text search with <code>/autofilter on</code> or <code>/autofilter off</code>.")
     await message.answer("\n".join(lines))
 
 

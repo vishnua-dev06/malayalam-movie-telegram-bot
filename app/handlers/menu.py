@@ -235,10 +235,15 @@ async def menu_idle_back_or_cancel(message: Message, state: FSMContext) -> None:
 
 @router.message(StateFilter(None, CatalogueStates.MAIN_MENU), F.text)
 async def menu_unrecognized_input(message: Message, state: FSMContext) -> None:
-    """Search the catalogue when a user types a movie title at the menu."""
-    text = (message.text or "").strip()
-    if not text or text.startswith("/"):
+    """Guide users back to menu browsing; free-text movie search is disabled."""
+    if not (message.text or "").strip() or (message.text or "").startswith("/"):
         return
-    from app.handlers.movies import show_search_results
-
-    await show_search_results(message, state, text)
+    await message.answer(
+        "Please use the menu buttons to browse movies. Typing a movie title is not supported.",
+        reply_markup=get_main_menu_keyboard(
+            is_admin=await _is_user_admin(
+                message.from_user.id if message.from_user else None,
+                getattr(message, "bot", None),
+            )
+        ),
+    )

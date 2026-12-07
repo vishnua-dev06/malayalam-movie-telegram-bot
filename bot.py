@@ -325,6 +325,10 @@ async def main() -> int:
                 log_task.cancel()
             except Exception:
                 logger.exception("Log channel worker shutdown failed")
+        if not is_clone:
+            from app.handlers.admin_runtime import shutdown_broadcast_status_monitor
+
+            await shutdown_broadcast_status_monitor()
         await asyncio.gather(*tasks, return_exceptions=True)
         from app.handlers.channel_upload import notification_batcher
         await notification_batcher.flush_all()

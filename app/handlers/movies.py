@@ -25,9 +25,7 @@ from app.services.catalogue_service import (
     get_catalogue_display_settings,
     get_movie_delivery_bundle,
     get_movies_by_category_and_year,
-    search_movies,
 )
-from app.services import subscription_service
 from app.services.media_service import (
     get_delivery_end_caption,
     send_media_item,
@@ -40,7 +38,6 @@ router = Router(name="movies")
 
 MAX_REPLY_PAGE_SIZE = 10
 TELEGRAM_CAPTION_LIMIT = 1024
-MAX_SEARCH_QUERY_LENGTH = 150
 
 
 def safe_plain_text(value: str | None, max_length: int) -> str:
@@ -102,10 +99,6 @@ async def show_movies(
     if nav is None:
         data = await state.get_data()
         nav = NavigationContext.from_dict(data)
-
-    if nav.category_slug == "search" and nav.search_query:
-        await show_search_results(message, state, nav.search_query, page=page)
-        return
 
     if not nav.category_id or not nav.year:
         from app.handlers.menu import return_to_main_menu
@@ -183,66 +176,6 @@ async def show_movies(
         header,
         reply_markup=get_movie_list_keyboard(
             pagination, nav.category_slug or "", nav.year, movies_per_row, pairs=pairs
-        ),
-    )
-
-
-async def show_search_results(
-    message: Message, state: FSMContext, query: str, page: int = 1
-) -> None:
-    """Search the catalogue and retain enough context for selection and paging."""
-    query = " ".join((query or "").split())
-    if not query or len(query) > MAX_SEARCH_QUERY_LENGTH:
-        await message.answer("Please enter a movie title up to 150 characters long.")
-        return
-
-    page = max(1, page)
-    try:
-        async with get_session() as session:
-            if not await subscription_service.get_auto_filter_enabled(session):
-                await message.answer("🔎 Text movie search is currently disabled.")
-                return
-            page_size, movies_per_row = await get_catalogue_display_settings(session)
-            page_size = min(max(1, page_size), MAX_REPLY_PAGE_SIZE)
-            pagination = await search_movies(session, query, page=page, page_size=page_size)
-    except Exception as exc:
-        logger.error("Movie search failed for query=%r: %s", query, exc, exc_info=True)
-        await message.answer("⚠️ Unable to search movies right now. Please try again later.")
-        return
-
-    if not pagination.items:
-        await state.update_data(
-            NavigationContext(
-                current_state="browsing_movies", category_slug="search", category_id=0,
-                category_name="Search Results", page=1, displayed_movies={}, search_query=query,
-            ).to_dict()
-        )
-        await state.set_state(CatalogueStates.BROWSING_MOVIES)
-        await message.answer(
-            f"🔍 No movies found matching <b>{html.escape(query)}</b>.",
-            reply_markup=get_movie_list_keyboard(pagination, "search", 0, movies_per_row),
-        )
-        return
-
-    pairs, displayed_movies = build_movie_button_map(pagination.items)
-    await state.update_data(
-        NavigationContext(
-            current_state="browsing_movies", category_slug="search", category_id=0,
-            category_name="Search Results", page=pagination.page,
-            displayed_movies=displayed_movies, search_query=query,
-        ).to_dict()
-    )
-    await state.set_state(CatalogueStates.BROWSING_MOVIES)
-    header = (
-        f"🔍 <b>Search Results for:</b> {html.escape(query)}\n"
-        f"Found <b>{pagination.total_count}</b> movie(s)."
-    )
-    if pagination.total_pages > 1:
-        header += f"\nPage {pagination.page}/{pagination.total_pages}"
-    await message.answer(
-        header,
-        reply_markup=get_movie_list_keyboard(
-            pagination, "search", 0, movies_per_row, pairs=pairs
         ),
     )
 
@@ -400,11 +333,6 @@ async def handle_movies_main_menu(message: Message, state: FSMContext) -> None:
 async def handle_movies_back_to_years(message: Message, state: FSMContext) -> None:
     """Return to Year selection from Movie list (context-aware: Movie List -> Year Selection)."""
     nav = NavigationContext.from_dict(await state.get_data())
-    if nav.category_slug == "search":
-        from app.handlers.menu import return_to_main_menu
-
-        await return_to_main_menu(message, state)
-        return
     from app.handlers.years import show_years
 
     await show_years(message, state, page=1, nav=nav)
@@ -431,9 +359,6 @@ async def handle_movie_selection(message: Message, state: FSMContext) -> None:
 
     movie_id = nav.displayed_movies.get(text)
     if movie_id is None:
-        if nav.category_slug == "search" and text and not text.startswith("/"):
-            await show_search_results(message, state, text, page=1)
-            return
         await message.answer("⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back.")
         await show_movies(message, state, page=nav.page)
         return
