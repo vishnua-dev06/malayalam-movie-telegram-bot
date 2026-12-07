@@ -10,6 +10,8 @@ from typing import Any
 from aiogram import Bot
 from aiogram.exceptions import TelegramAPIError
 from sqlalchemy import case, delete, func, not_, or_, select, update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.logging import get_logger
 from app.database.models.fsub import FSubContinuationJob, FSubOutbox, FSubPendingRequest, UserFSubStatus
@@ -19,6 +21,40 @@ PENDING_REQUEST_EXPIRY_MINUTES = 15
 
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
+
+
+async def _upsert_user_fsub_status(
+    session: AsyncSession,
+    telegram_id: int,
+    channel_id: int,
+    session_id: str,
+    status: str,
+    now: datetime,
+) -> None:
+    """Write per-user/channel status safely when bot processes race."""
+    values = {
+        "telegram_id": telegram_id,
+        "channel_id": channel_id,
+        "session_id": session_id,
+        "status": status,
+        "updated_at": now,
+    }
+    dialect = session.get_bind().dialect.name
+    if dialect == "postgresql":
+        statement = pg_insert(UserFSubStatus).values(**values)
+    elif dialect == "sqlite":
+        statement = sqlite_insert(UserFSubStatus).values(**values)
+    else:
+        raise RuntimeError(f"Unsupported database dialect for FSub status upsert: {dialect}")
+    statement = statement.on_conflict_do_update(
+        index_elements=[UserFSubStatus.telegram_id, UserFSubStatus.channel_id],
+        set_={
+            "session_id": statement.excluded.session_id,
+            "status": statement.excluded.status,
+            "updated_at": statement.excluded.updated_at,
+        },
+    )
+    await session.execute(statement)
 
 
 @dataclass(frozen=True)
@@ -74,17 +110,11 @@ async def ensure_pending_request(session: AsyncSession, bot: Bot, telegram_id: i
         if req_msg_id is not None:
             row.request_message_id = req_msg_id
         row.expires_at = now + timedelta(minutes=PENDING_REQUEST_EXPIRY_MINUTES)
-    # status table is legacy keyed by user/channel; update it for visibility only.
-    status = (await session.execute(select(UserFSubStatus).where(
-        UserFSubStatus.telegram_id == telegram_id, UserFSubStatus.channel_id == channel_id
-    ))).scalar_one_or_none()
-    if status is None:
-        session.add(UserFSubStatus(telegram_id=telegram_id, channel_id=channel_id,
-            session_id=session_id, status="PENDING"))
-    else:
-        status.session_id = session_id
-        status.status = "PENDING"
-        status.updated_at = now
+    # The status table is legacy keyed by user/channel; upsert atomically so
+    # simultaneous prompts from separate bot processes cannot violate its PK.
+    await _upsert_user_fsub_status(
+        session, telegram_id, channel_id, session_id, "PENDING", now
+    )
     if commit:
         await session.commit()
     return True
@@ -104,14 +134,9 @@ async def confirm_join_request(session: AsyncSession, telegram_id: int, channel_
     result = await session.execute(stmt)
     changed = result.scalar_one_or_none() is not None
     if changed:
-        status = (await session.execute(select(UserFSubStatus).where(
-            UserFSubStatus.telegram_id == telegram_id,
-            UserFSubStatus.channel_id == channel_id,
-        ))).scalar_one_or_none()
-        if status:
-            status.session_id = session_id
-            status.status = "CONFIRMED"
-            status.updated_at = now
+        await _upsert_user_fsub_status(
+            session, telegram_id, channel_id, session_id, "CONFIRMED", now
+        )
         if commit:
             await session.commit()
     else:
@@ -197,16 +222,9 @@ class JoinProgress:
 async def _mark_status_confirmed(session: AsyncSession, telegram_id: int, channel_id: int, session_id: str) -> None:
     """Record a join request for later access checks (kept per user and channel)."""
     now = utcnow()
-    status = (await session.execute(select(UserFSubStatus).where(
-        UserFSubStatus.telegram_id == telegram_id, UserFSubStatus.channel_id == channel_id,
-    ))).scalar_one_or_none()
-    if status is None:
-        session.add(UserFSubStatus(telegram_id=telegram_id, channel_id=channel_id,
-            session_id=session_id, status="CONFIRMED"))
-    else:
-        status.session_id = session_id
-        status.status = "CONFIRMED"
-        status.updated_at = now
+    await _upsert_user_fsub_status(
+        session, telegram_id, channel_id, session_id, "CONFIRMED", now
+    )
 
 
 async def create_fsub_session(session: AsyncSession, telegram_id: int, session_id: str,
