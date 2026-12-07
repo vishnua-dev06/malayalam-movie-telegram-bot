@@ -195,7 +195,12 @@ async def menu_how_to_download(message: Message, state: FSMContext) -> None:
     await state.set_state(CatalogueStates.HOW_TO_DOWNLOAD)
     await message.answer(
         DOWNLOAD_TUTORIAL_TEXT,
-        reply_markup=get_go_back_keyboard(),
+        reply_markup=get_main_menu_keyboard(
+            is_admin=await _is_user_admin(
+                message.from_user.id if message.from_user else None,
+                getattr(message, "bot", None),
+            )
+        ),
     )
 
 
