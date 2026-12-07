@@ -59,8 +59,11 @@ async def run_continuation_worker(
                 await recover_abandoned_continuation_jobs(
                     session, lease=timedelta(seconds=lease_seconds)
                 )
+                bot_id = getattr(bot, "id", None)
                 ready = await get_ready_continuation_jobs(
-                    session, limit=max_concurrency
+                    session,
+                    limit=max_concurrency,
+                    bot_id=bot_id if isinstance(bot_id, int) else None,
                 )
 
             if ready and not shutdown.is_set():

@@ -2,40 +2,38 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
-import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Any
 
-from aiogram import F, Router
-from aiogram.exceptions import TelegramAPIError
+from aiogram import Router
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command
 from aiogram.filters.command import CommandObject
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, ChatJoinRequest, Message
-from sqlalchemy import select, update
+from aiogram.types import ChatJoinRequest, Message
+from sqlalchemy import select
 
 from app.core.constants import AdminPermission
 from app.core.guards import guard_admin
 from app.core.logging import get_logger
 from app.database.connection import get_session
-from app.database.models.fsub import FSubPendingRequest
 from app.keyboards.subscription import (
     build_fsub_keyboard,
     build_fsub_prompt_text,
 )
-from app.services import admin_service, subscription_service
+from app.services import admin_service, subscription_service  # noqa: F401 - patched by tests
 from app.services.fsub_request_service import (
-    confirm_join_request,
-    create_continuation_job,
+    JoinProgress,
+    create_fsub_session,
     delete_pending_prompts,
     edit_pending_prompts,
-    ensure_pending_request,
-    get_active_session,
     get_all_fsub_message_ids,
     get_continuation_queue_status,
-    get_user_fsub_state,
-    store_original_request,
+    reconcile_session,
+    register_join_request,
+    set_session_message_id,
 )
 from app.services.subscription_service import FSubChannel
 
@@ -51,106 +49,58 @@ admin_router = Router(name="subscription_admin")
 
 @router.chat_join_request()
 async def handle_chat_join_request(event: ChatJoinRequest, state: FSMContext) -> None:
-    """Confirm join request and create continuation job for crash-safe resume.
+    """Record a join request, then close or advance the user's prompt.
 
-    Design:
-    - After all channels confirmed, create a continuation job in the same transaction.
-    - The job is claimed by the background worker for processing the original request.
-    - Session is NOT marked COMPLETED before the job is successfully processed.
-    - If worker crashes, the job remains in READY state and can be retried.
-    - Duplicate processing prevented by idempotency keys and database constraints.
-    - The handler only creates the job; the background worker handles resume.
+    Database work is split into two short, committed phases and no Telegram call
+    happens while a transaction is open (see ``register_join_request``). A second
+    request therefore always sees the first one, and exactly one handler queues
+    the continuation job. Prompt edits and deletes run only after the commit.
     """
     if event.from_user is None:
         return
     user_id, channel_id = event.from_user.id, event.chat.id
-    job_created = False
     try:
         async with get_session() as session:
             channels = await subscription_service.get_configured_channels(session)
-            if channel_id not in {ch.channel_id for ch in channels}:
-                return
-            session_id = await get_active_session(session, user_id)
-            if not session_id:
-                return
-            changed = await confirm_join_request(session, user_id, channel_id, {}, session_id, commit=False)
-            if not changed:
-                return
             matched_channel = next((ch for ch in channels if ch.channel_id == channel_id), None)
-            if matched_channel is not None:
-                await subscription_service.maybe_rotate_fsub_channel(
-                    session, matched_channel.slot, channel_id
-                )
-            # Check if all channel requirements for this session are now satisfied.
-            # Only the sentinel row (channel_id == 0) tracks the overall session state.
-            requirements = (await session.execute(select(FSubPendingRequest).where(
-                FSubPendingRequest.telegram_id == user_id, FSubPendingRequest.session_id == session_id,
-                FSubPendingRequest.channel_id != 0, FSubPendingRequest.completed_at.is_(None),
-            ))).scalars().all()
-            if not requirements:
+            if matched_channel is None:
                 return
-            pending_channel_ids = {
-                row.channel_id for row in requirements if row.state != "CONFIRMED"
-            }
-            if pending_channel_ids:
-                # Keep a single request button visible. Once this request is
-                # recorded, replace it with the next required channel.
-                next_channel = next(
-                    (ch for ch in channels if ch.channel_id in pending_channel_ids),
-                    None,
-                )
-                prompt_ids = await get_all_fsub_message_ids(
-                    session, user_id, session_id
-                )
-                if next_channel and prompt_ids:
-                    await _advance_fsub_prompt(
-                        event.bot, user_id, prompt_ids, next_channel
-                    )
-                return
-            # All channels confirmed. Create continuation job atomically.
-            # The job captures the original_request from the sentinel row so it can be
-            # resumed after a crash. The background worker will process it and mark the
-            # session COMPLETED only after successful processing.
-            sentinel = (await session.execute(select(FSubPendingRequest).where(
-                FSubPendingRequest.telegram_id == user_id, FSubPendingRequest.session_id == session_id,
-                FSubPendingRequest.channel_id == 0, FSubPendingRequest.completed_at.is_(None),
-            ))).scalar_one_or_none()
-            original_request = None
-            if sentinel and sentinel.original_request:
-                try:
-                    original_request = json.loads(sentinel.original_request)
-                except (TypeError, json.JSONDecodeError):
-                    original_request = None
-            # If we have an original_request, create a continuation job.
-            # If not (no original text was saved), skip continuation but still clean up.
-            if original_request:
-                await create_continuation_job(
-                    session,
-                    user_id,
-                    session_id,
-                    original_request,
-                    {row.channel_id for row in requirements},
-                    commit=False,
-                )
-                job_created = True
-                # Do NOT mark the sentinel COMPLETED here; the worker will do that
-                # after successfully processing the original request.
-                # Delete pending prompts so they aren't left around.
-                ids = await get_all_fsub_message_ids(session, user_id, session_id)
-                await delete_pending_prompts(event.bot, user_id, ids)
-            else:
-                # No original request to resume; clean up prompts and return.
-                ids = await get_all_fsub_message_ids(session, user_id, session_id)
-                await delete_pending_prompts(event.bot, user_id, ids)
-                return
-        # Signal only after get_session has committed the job. Waking earlier
-        # could let the worker query before this transaction becomes visible.
-        if job_created:
-            from app.services.fsub_worker import wake_continuation_worker
 
-            wake_continuation_worker(event.bot)
+            async def _rotate_if_needed(rotation_session) -> None:
+                await subscription_service.maybe_rotate_fsub_channel(
+                    rotation_session, matched_channel.slot, channel_id
+                )
+
+            progress = await register_join_request(
+                session,
+                user_id,
+                channel_id,
+                [ch.channel_id for ch in channels],
+                on_confirmed=_rotate_if_needed,
+            )
+        await _apply_join_progress(event.bot, user_id, progress, channels)
     except Exception:
         logger.exception("Error handling chat_join_request for user=%s channel=%s", user_id, channel_id)
+
+
+async def _apply_join_progress(
+    bot, telegram_id: int, progress: JoinProgress, channels: list[FSubChannel]
+) -> None:
+    """Perform the Telegram side of a committed session decision."""
+    if progress.action == "advance":
+        channel = next((ch for ch in channels if ch.channel_id == progress.next_channel_id), None)
+        if channel is not None and progress.message_ids:
+            await _advance_fsub_prompt(bot, telegram_id, list(progress.message_ids), channel)
+    elif progress.action == "complete":
+        if progress.message_ids:
+            failed = await delete_pending_prompts(bot, telegram_id, list(progress.message_ids))
+            if failed:
+                # A message that cannot be deleted must at least lose its button.
+                await edit_pending_prompts(bot, telegram_id, failed, "✅ <b>Subscription Verified!</b>")
+        if progress.job_created:
+            from app.services.fsub_worker import wake_continuation_worker
+
+            wake_continuation_worker(bot)
 
 
 async def _advance_fsub_prompt(
@@ -169,6 +119,9 @@ async def _advance_fsub_prompt(
                 text=text,
                 reply_markup=keyboard,
             )
+        except TelegramBadRequest as exc:
+            if "not modified" not in str(exc).lower():
+                logger.warning("Failed advancing FSub prompt user=%s message_id=%s: %s", telegram_id, message_id, exc)
         except Exception:
             logger.exception(
                 "Failed advancing FSub prompt user=%s message_id=%s channel=%s",
@@ -369,27 +322,62 @@ async def send_fsub_prompt(
     # persisted below so continuation waits until every request is received.
     visible_channels = required_channels[:1]
     markup = build_fsub_keyboard(visible_channels, message.from_user.id)
-    msg = await message.answer(text, reply_markup=markup)
-
-    session_id = f"fsub_{message.from_user.id}_{int(datetime.now(timezone.utc).timestamp() * 1000000)}"
+    user_id = message.from_user.id
+    bot_id = message.bot.id
+    # "fb<bot_id>_" tags the session with the bot that showed the prompt, so only
+    # that bot's worker resumes it.
+    session_id = f"fb{bot_id}_{user_id}_{int(datetime.now(timezone.utc).timestamp() * 1000000)}"
     original_request = {"type": "menu_action", "text": (original_text if original_text is not None else (message.text or "")).strip(),
         "message_id": message.message_id, "username": message.from_user.username,
         "first_name": message.from_user.first_name, "session_id": session_id,
         "fsm_state": original_state, "fsm_data": original_state_data or {}}
     required = required_channels
-    try:
+    ordered_ids = [channel.channel_id for channel in channels]
+
+    async def _persist() -> list[int]:
         async with get_session() as session:
-            await store_original_request(session, message.from_user.id, session_id, original_request)
-            for channel in required:
-                await ensure_pending_request(session, message.bot, message.from_user.id, channel.channel_id,
-                    {"fsub_request_message_id": msg.message_id}, session_id)
+            return await create_fsub_session(
+                session, user_id, session_id, original_request, [c.channel_id for c in required]
+            )
+
+    # Save the session while the prompt is being sent. A fast tap can then no
+    # longer arrive before the session exists, and the user does not wait for the DB.
+    persist_task = asyncio.create_task(_persist())
+    try:
+        msg = await message.answer(text, reply_markup=markup)
+    except BaseException:
+        persist_task.cancel()
+        await asyncio.gather(persist_task, return_exceptions=True)
+        raise
+    try:
+        superseded_ids = await persist_task
     except Exception:
-        logger.exception("Failed to persist FSub session for user=%s", message.from_user.id)
+        logger.exception("Failed to persist FSub session for user=%s", user_id)
         try:
             await message.bot.delete_message(chat_id=message.chat.id, message_id=msg.message_id)
         except TelegramAPIError:
             pass
         await message.answer("⚠️ Could not save your subscription session. Please try again.")
+        return
+
+    try:
+        async with get_session() as session:
+            await set_session_message_id(session, user_id, session_id, msg.message_id)
+            await session.commit()
+            progress = await reconcile_session(session, user_id, session_id, ordered_ids)
+            await session.commit()
+        if superseded_ids:
+            await delete_pending_prompts(message.bot, user_id, superseded_ids)
+        # A join request that arrived before the message id was stored could not
+        # update this prompt. Apply that now (skip the no-op "same channel" edit).
+        if progress.action == "complete" or (
+            progress.action == "advance"
+            and visible_channels
+            and progress.next_channel_id != visible_channels[0].channel_id
+        ):
+            await _apply_join_progress(message.bot, user_id, progress, channels)
+    except Exception:
+        logger.exception("Failed to finalize FSub prompt for user=%s", user_id)
 
 
 # ==============================================================================

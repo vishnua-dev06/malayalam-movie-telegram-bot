@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from contextvars import ContextVar
 from typing import Any
 
 from aiogram import Bot
@@ -16,6 +17,16 @@ from app.core.logging import get_logger
 from app.services.request_timing import record_telegram_time
 
 logger = get_logger(__name__)
+
+# Set inside background workers (broadcasts) so all their sends count as bulk.
+bulk_lane: ContextVar[bool] = ContextVar("telegram_bulk_lane", default=False)
+
+# File deliveries are bulk traffic: a user opening a 10-file movie must not make
+# other users' menu replies wait behind those sends.
+_BULK_METHOD_NAMES = frozenset({
+    "SendDocument", "SendVideo", "SendAudio", "SendAnimation", "SendVoice",
+    "SendVideoNote", "SendMediaGroup", "CopyMessage", "ForwardMessage",
+})
 
 
 class RateLimitedAiohttpSession(AiohttpSession):
@@ -41,10 +52,20 @@ class RateLimitedAiohttpSession(AiohttpSession):
         self._request_interval = 1.0 / max(1.0, requests_per_second)
         self._max_retry_after_retries = max(0, max_retry_after_retries)
         self._pace_lock = asyncio.Lock()
+        # Only one bulk request at a time contends for the shared slot timeline, so an
+        # interactive request waits behind at most one bulk slot instead of the whole queue.
+        self._bulk_gate = asyncio.Lock()
         self._next_request_at = 0.0
         self._blocked_until = 0.0
 
-    async def _wait_for_request_slot(self) -> None:
+    async def _wait_for_request_slot(self, bulk: bool = False) -> None:
+        if bulk:
+            async with self._bulk_gate:
+                await self._take_request_slot()
+        else:
+            await self._take_request_slot()
+
+    async def _take_request_slot(self) -> None:
         # Keep slot allocation atomic while allowing requests themselves to run
         # concurrently after receiving their scheduled start time.
         async with self._pace_lock:
@@ -81,9 +102,10 @@ class RateLimitedAiohttpSession(AiohttpSession):
             finally:
                 record_telegram_time(time.perf_counter() - started)
 
+        bulk = bulk_lane.get() or type(method).__name__ in _BULK_METHOD_NAMES
         retries = 0
         while True:
-            await self._wait_for_request_slot()
+            await self._wait_for_request_slot(bulk)
             try:
                 result = await super().make_request(bot, method, timeout=timeout)
                 record_telegram_time(time.perf_counter() - started)

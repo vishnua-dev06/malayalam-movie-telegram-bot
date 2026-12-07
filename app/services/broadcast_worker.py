@@ -26,8 +26,13 @@ from app.services.broadcast_service import (
     set_broadcast_recipient_result,
 )
 from app.services.log_channel_service import enqueue_admin_log
+from app.services.telegram_session import bulk_lane
 
 logger = get_logger(__name__)
+
+# Several recipients are sent at once. The Bot API session still spaces the
+# requests, so this hides each call's network wait without raising the send rate.
+BROADCAST_SEND_CONCURRENCY = 6
 
 
 def wake_broadcast_worker(bot: Bot) -> None:
@@ -44,6 +49,8 @@ async def run_broadcast_worker(
     batch_size: int = BROADCAST_RECIPIENT_BATCH_SIZE,
 ) -> None:
     """Send one bounded batch at a time; database state survives restarts."""
+    # Everything this worker sends is bulk traffic and yields to interactive replies.
+    bulk_lane.set(True)
     wakeup = getattr(bot, "_broadcast_worker_wakeup", None)
     if wakeup is None:
         wakeup = asyncio.Event()
@@ -86,14 +93,20 @@ async def run_broadcast_worker(
                 if getattr(bot, "_broadcast_report_job_id", None) != job_id:
                     setattr(bot, "_broadcast_report_job_id", job_id)
                     setattr(bot, "_broadcast_report_bucket", 0)
-                for idx, telegram_id in enumerate(recipients):
-                    if shutdown.is_set():
-                        async with get_session() as session:
-                            await release_broadcast_recipients(
-                                session, job_id, recipients[idx:]
-                            )
-                        break
-                    await _deliver_one(bot, job_id, telegram_id, message_text)
+                gate = asyncio.Semaphore(BROADCAST_SEND_CONCURRENCY)
+
+                async def _send_bounded(recipient_id: int) -> int | None:
+                    async with gate:
+                        if shutdown.is_set():
+                            return recipient_id
+                        await _deliver_one(bot, job_id, recipient_id, message_text)
+                        return None
+
+                outcomes = await asyncio.gather(*(_send_bounded(tid) for tid in recipients))
+                unsent = [tid for tid in outcomes if tid is not None]
+                if unsent:
+                    async with get_session() as session:
+                        await release_broadcast_recipients(session, job_id, unsent)
 
                 async with get_session() as session:
                     current = await session.scalar(

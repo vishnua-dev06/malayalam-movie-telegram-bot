@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import asyncio
+import asyncio  # noqa: F401 - tests patch app.handlers.movies.asyncio.sleep
 import html
 
 from aiogram import F, Router
@@ -310,8 +310,9 @@ async def deliver_movie_directly(
         total_files = len(ordered_items)
         failed_count = 0
         for idx, item in enumerate(ordered_items):
-            if idx > 0:
-                await asyncio.sleep(0.25)
+            # No fixed pause between files: the Bot API session already spaces
+            # requests and waits out Telegram flood control, so a pause here only
+            # adds 0.25 s per file. Order is kept by awaiting each send in turn.
             orig_caption = (getattr(item, "caption", None) or "").strip()
             if orig_caption:
                 base_caption = orig_caption
