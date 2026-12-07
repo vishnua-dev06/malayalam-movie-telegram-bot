@@ -1,0 +1,42 @@
+services:
+  mongo:
+    image: mongo:8
+    container_name: malayalam-movie-mongo
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: malayalam-movie-bot
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URI: mongodb://mongo:27017
+      DATABASE_NAME: malayalam_movies
+    command: python bot.py
+    volumes:
+      - ./data/backups:/app/data/backups
+    depends_on:
+      - mongo
+
+  clone-supervisor:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: malayalam-movie-clone-supervisor
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DATABASE_URI: mongodb://mongo:27017
+      DATABASE_NAME: malayalam_movies
+    command: python clone_supervisor.py
+    depends_on:
+      - bot
+
+volumes:
+  mongo_data:

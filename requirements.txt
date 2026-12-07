@@ -1,0 +1,8 @@
+aiogram>=3.27,<4
+motor>=3.7,<4
+pymongo>=4.9,<5
+SQLAlchemy>=2.0,<3
+greenlet>=3.0
+pydantic-settings>=2.0
+cryptography>=42
+tzdata>=2024.1

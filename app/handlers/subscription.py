@@ -1,0 +1,661 @@
+"""Force Subscription handlers — request-to-join flow & admin configuration."""
+
+from __future__ import annotations
+
+import asyncio
+import html
+from datetime import datetime, timezone
+from typing import Any
+
+from aiogram import Router
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
+from aiogram.filters import Command
+from aiogram.filters.command import CommandObject
+from aiogram.fsm.context import FSMContext
+from aiogram.types import ChatJoinRequest, Message
+from sqlalchemy import select
+
+from app.core.constants import AdminPermission
+from app.core.guards import guard_admin
+from app.core.logging import get_logger
+from app.database.connection import get_session
+from app.keyboards.subscription import (
+    build_fsub_keyboard,
+    build_fsub_prompt_text,
+)
+from app.services import admin_service, subscription_service  # noqa: F401 - patched by tests
+from app.services.fsub_request_service import (
+    JoinProgress,
+    create_fsub_session,
+    delete_pending_prompts,
+    edit_pending_prompts,
+    get_all_fsub_message_ids,
+    get_continuation_queue_status,
+    reconcile_session,
+    register_join_request,
+    set_session_message_id,
+)
+from app.services.subscription_service import FSubChannel
+
+logger = get_logger(__name__)
+router = Router(name="subscription")
+admin_router = Router(name="subscription_admin")
+
+
+# ==============================================================================
+# chat_join_request Handler
+# ==============================================================================
+
+
+@router.chat_join_request()
+async def handle_chat_join_request(event: ChatJoinRequest, state: FSMContext) -> None:
+    """Record a join request, then close or advance the user's prompt.
+
+    Database work is split into two short, committed phases and no Telegram call
+    happens while a transaction is open (see ``register_join_request``). A second
+    request therefore always sees the first one, and exactly one handler queues
+    the continuation job. Prompt edits and deletes run only after the commit.
+    """
+    if event.from_user is None:
+        return
+    user_id, channel_id = event.from_user.id, event.chat.id
+    try:
+        async with get_session() as session:
+            channels = await subscription_service.get_configured_channels(session)
+            matched_channel = next((ch for ch in channels if ch.channel_id == channel_id), None)
+            if matched_channel is None:
+                return
+
+            async def _rotate_if_needed(rotation_session) -> None:
+                await subscription_service.maybe_rotate_fsub_channel(
+                    rotation_session, matched_channel.slot, channel_id
+                )
+
+            progress = await register_join_request(
+                session,
+                user_id,
+                channel_id,
+                [ch.channel_id for ch in channels],
+                on_confirmed=_rotate_if_needed,
+            )
+        await _apply_join_progress(event.bot, user_id, progress, channels)
+    except Exception:
+        logger.exception("Error handling chat_join_request for user=%s channel=%s", user_id, channel_id)
+
+
+async def _apply_join_progress(
+    bot, telegram_id: int, progress: JoinProgress, channels: list[FSubChannel]
+) -> None:
+    """Perform the Telegram side of a committed session decision."""
+    if progress.action == "advance":
+        channel = next((ch for ch in channels if ch.channel_id == progress.next_channel_id), None)
+        if channel is not None and progress.message_ids:
+            await _advance_fsub_prompt(bot, telegram_id, list(progress.message_ids), channel)
+    elif progress.action == "complete":
+        if progress.message_ids:
+            failed = await delete_pending_prompts(bot, telegram_id, list(progress.message_ids))
+            if failed:
+                # A message that cannot be deleted must at least lose its button.
+                await edit_pending_prompts(bot, telegram_id, failed, "✅ <b>Subscription Verified!</b>")
+        if progress.job_created:
+            from app.services.fsub_worker import wake_continuation_worker
+
+            wake_continuation_worker(bot)
+
+
+async def _advance_fsub_prompt(
+    bot, telegram_id: int, message_ids: list[int], channel: FSubChannel
+) -> None:
+    """Replace the current prompt with the next single required channel button."""
+    text = build_fsub_prompt_text(
+        [channel], missing_channels=[channel], is_retry=True
+    )
+    keyboard = build_fsub_keyboard([channel], telegram_id)
+    for message_id in message_ids:
+        try:
+            await bot.edit_message_text(
+                chat_id=telegram_id,
+                message_id=message_id,
+                text=text,
+                reply_markup=keyboard,
+            )
+        except TelegramBadRequest as exc:
+            if "not modified" not in str(exc).lower():
+                logger.warning("Failed advancing FSub prompt user=%s message_id=%s: %s", telegram_id, message_id, exc)
+        except Exception:
+            logger.exception(
+                "Failed advancing FSub prompt user=%s message_id=%s channel=%s",
+                telegram_id,
+                message_id,
+                channel.channel_id,
+            )
+
+
+async def _delete_fsub_prompts(
+    session, bot, telegram_id: int, session_id: str
+) -> None:
+    """Delete FSub prompt messages when all channels are satisfied."""
+    try:
+        message_ids = await get_all_fsub_message_ids(session, telegram_id, session_id)
+        if message_ids:
+            await delete_pending_prompts(bot, telegram_id, message_ids)
+    except Exception as exc:
+        logger.warning("Error deleting FSub prompts: %s", exc)
+
+
+async def _edit_fsub_prompts(
+    bot,
+    telegram_id: int,
+    message_ids: list[int],
+) -> None:
+    """Edit FSub prompt messages as fallback. Pass bot explicitly."""
+    try:
+        await edit_pending_prompts(bot, telegram_id, message_ids, "✅ <b>Subscription Verified!</b>")
+    except Exception as exc:
+        logger.warning("Error editing FSub prompts: %s", exc)
+
+
+async def _resume_user_request(bot, telegram_id: int, original_request: dict[str, Any]) -> None:
+    """Replay the saved user action against its saved FSM navigation state."""
+    text = (original_request.get("text") or "").strip()
+    try:
+        storage = getattr(bot, "_fsub_storage", None)
+        if storage is None:
+            raise RuntimeError("FSub continuation storage is unavailable")
+        from aiogram.fsm.context import FSMContext
+        from aiogram.fsm.storage.base import StorageKey
+        from aiogram.types import Message, Chat, User
+        from app.keyboards.navigation import (
+            BTN_BACK,
+            BTN_CANCEL,
+            BTN_GO_BACK,
+            BTN_HOW_TO_DOWNLOAD,
+            BTN_MAIN_MENU,
+            BTN_MALAYALAM_DUBBED,
+            BTN_MALAYALAM_LATEST,
+            BTN_MOVIE_REQUEST,
+            BTN_NEXT_PAGE,
+            BTN_PREV_PAGE,
+        )
+        fake = Message(
+            message_id=int(original_request.get("message_id") or 1),
+            date=datetime.now(timezone.utc),
+            chat=Chat(id=telegram_id, type="private"),
+            from_user=User(
+                id=telegram_id,
+                is_bot=False,
+                first_name=original_request.get("first_name") or "User",
+                username=original_request.get("username"),
+            ),
+            text=text,
+        ).as_(bot)
+        fsm = FSMContext(storage=storage, key=StorageKey(bot_id=bot.id, chat_id=telegram_id, user_id=telegram_id))
+        saved_state = original_request.get("fsm_state")
+        saved_data = original_request.get("fsm_data") or {}
+        if saved_state:
+            await fsm.set_state(saved_state)
+            await fsm.set_data(saved_data)
+            from app.states.movie_request import MovieRequestStates
+            from app.handlers.movie_request import (
+                handle_request_title, handle_request_year, handle_request_language,
+                handle_request_details_and_submit,
+            )
+            if saved_state == MovieRequestStates.waiting_for_title.state:
+                await handle_request_title(fake, fsm)
+                return
+            if saved_state == MovieRequestStates.waiting_for_year.state:
+                await handle_request_year(fake, fsm)
+                return
+            if saved_state == MovieRequestStates.waiting_for_language.state:
+                await handle_request_language(fake, fsm)
+                return
+            if saved_state == MovieRequestStates.waiting_for_details.state:
+                await handle_request_details_and_submit(fake, fsm)
+                return
+
+            from app.states.catalogue import CatalogueStates
+            if saved_state == CatalogueStates.BROWSING_YEAR.state:
+                from app.handlers.years import (
+                    handle_year_selection,
+                    handle_year_pagination,
+                    handle_years_go_back,
+                )
+                if text in {BTN_GO_BACK, BTN_BACK, BTN_MAIN_MENU, BTN_CANCEL}:
+                    await handle_years_go_back(fake, fsm)
+                elif text in {BTN_PREV_PAGE, BTN_NEXT_PAGE}:
+                    await handle_year_pagination(fake, fsm)
+                else:
+                    # For example, replay the tapped "2026" using the saved
+                    # displayed_years map and category context.
+                    await handle_year_selection(fake, fsm)
+                return
+
+            if saved_state == CatalogueStates.BROWSING_MOVIES.state:
+                from app.handlers.movies import (
+                    handle_movie_selection,
+                    handle_movies_back_to_years,
+                    handle_movies_main_menu,
+                    handle_movies_pagination,
+                )
+                if text in {BTN_MAIN_MENU, BTN_CANCEL}:
+                    await handle_movies_main_menu(fake, fsm)
+                elif text in {BTN_GO_BACK, BTN_BACK}:
+                    await handle_movies_back_to_years(fake, fsm)
+                elif text in {BTN_PREV_PAGE, BTN_NEXT_PAGE}:
+                    await handle_movies_pagination(fake, fsm)
+                else:
+                    await handle_movie_selection(fake, fsm)
+                return
+
+            if saved_state == CatalogueStates.HOW_TO_DOWNLOAD.state:
+                if text not in {
+                    BTN_MALAYALAM_LATEST,
+                    BTN_MALAYALAM_DUBBED,
+                    BTN_MOVIE_REQUEST,
+                }:
+                    from app.handlers.menu import (
+                        handle_how_to_download_back,
+                        handle_how_to_download_invalid,
+                    )
+                    if text in {BTN_GO_BACK, BTN_BACK, BTN_MAIN_MENU, BTN_CANCEL}:
+                        await handle_how_to_download_back(fake, fsm)
+                    else:
+                        await handle_how_to_download_invalid(fake, fsm)
+                    return
+        if text == BTN_MALAYALAM_LATEST:
+            from app.handlers.menu import menu_malayalam_latest
+            await menu_malayalam_latest(fake, fsm)
+        elif text == BTN_MALAYALAM_DUBBED:
+            from app.handlers.menu import menu_malayalam_dubbed
+            await menu_malayalam_dubbed(fake, fsm)
+        elif text == BTN_MOVIE_REQUEST:
+            from app.handlers.movie_request import start_movie_request
+            await start_movie_request(fake, fsm)
+        elif text == BTN_HOW_TO_DOWNLOAD:
+            from app.handlers.menu import menu_how_to_download
+            await menu_how_to_download(fake, fsm)
+        elif text in {BTN_GO_BACK, BTN_BACK, BTN_MAIN_MENU, BTN_CANCEL}:
+            from app.handlers.menu import menu_idle_back_or_cancel
+            await menu_idle_back_or_cancel(fake, fsm)
+        else:
+            from app.handlers.menu import menu_unrecognized_input
+            await menu_unrecognized_input(fake, fsm)
+    except Exception:
+        logger.exception("Failed to resume FSub action for user=%s", telegram_id)
+        raise
+
+
+# User FSub Prompt Sending Helper
+# ==============================================================================
+
+
+async def send_fsub_prompt(
+    message: Message,
+    channels: list[FSubChannel],
+    *,
+    missing_channels: list[FSubChannel] | None = None,
+    is_retry: bool = False,
+    api_error: bool = False,
+    original_text: str | None = None,
+    original_state: str | None = None,
+    original_state_data: dict[str, Any] | None = None,
+) -> None:
+    """Send the Force Subscription request-to-join prompt to a user."""
+    if message.from_user is None:
+        return
+
+    text = build_fsub_prompt_text(
+        channels,
+        missing_channels=missing_channels,
+        is_retry=is_retry,
+        api_error=api_error,
+    )
+    required_channels = missing_channels if missing_channels is not None else channels
+    # Show only the next required channel. All missing requirements are still
+    # persisted below so continuation waits until every request is received.
+    visible_channels = required_channels[:1]
+    markup = build_fsub_keyboard(visible_channels, message.from_user.id)
+    user_id = message.from_user.id
+    bot_id = message.bot.id
+    # "fb<bot_id>_" tags the session with the bot that showed the prompt, so only
+    # that bot's worker resumes it.
+    session_id = f"fb{bot_id}_{user_id}_{int(datetime.now(timezone.utc).timestamp() * 1000000)}"
+    original_request = {"type": "menu_action", "text": (original_text if original_text is not None else (message.text or "")).strip(),
+        "message_id": message.message_id, "username": message.from_user.username,
+        "first_name": message.from_user.first_name, "session_id": session_id,
+        "fsm_state": original_state, "fsm_data": original_state_data or {}}
+    required = required_channels
+    ordered_ids = [channel.channel_id for channel in channels]
+
+    async def _persist() -> list[int]:
+        async with get_session() as session:
+            return await create_fsub_session(
+                session, user_id, session_id, original_request, [c.channel_id for c in required]
+            )
+
+    # Save the session while the prompt is being sent. A fast tap can then no
+    # longer arrive before the session exists, and the user does not wait for the DB.
+    persist_task = asyncio.create_task(_persist())
+    try:
+        msg = await message.answer(text, reply_markup=markup)
+    except BaseException:
+        persist_task.cancel()
+        await asyncio.gather(persist_task, return_exceptions=True)
+        raise
+    try:
+        superseded_ids = await persist_task
+    except Exception:
+        logger.exception("Failed to persist FSub session for user=%s", user_id)
+        try:
+            await message.bot.delete_message(chat_id=message.chat.id, message_id=msg.message_id)
+        except TelegramAPIError:
+            pass
+        await message.answer("⚠️ Could not save your subscription session. Please try again.")
+        return
+
+    try:
+        async with get_session() as session:
+            await set_session_message_id(session, user_id, session_id, msg.message_id)
+            await session.commit()
+            progress = await reconcile_session(session, user_id, session_id, ordered_ids)
+            await session.commit()
+        if superseded_ids:
+            await delete_pending_prompts(message.bot, user_id, superseded_ids)
+        # A join request that arrived before the message id was stored could not
+        # update this prompt. Apply that now (skip the no-op "same channel" edit).
+        if progress.action == "complete" or (
+            progress.action == "advance"
+            and visible_channels
+            and progress.next_channel_id != visible_channels[0].channel_id
+        ):
+            await _apply_join_progress(message.bot, user_id, progress, channels)
+    except Exception:
+        logger.exception("Failed to finalize FSub prompt for user=%s", user_id)
+
+
+# ==============================================================================
+# Admin Commands — Force Subscribe Configuration (OWNER / SETTINGS_MANAGE)
+# ==============================================================================
+
+
+async def _handle_set_fsub(message: Message, slot: int, command: CommandObject) -> None:
+    if message.from_user is None:
+        return
+
+    raw_arg = (command.args or "").strip() if command else ""
+    logger.debug(
+        "_handle_set_fsub: user_id=%s, slot=%s, command=%r, args=%r, raw_text=%r",
+        message.from_user.id,
+        slot,
+        command.command if command else None,
+        command.args if command else None,
+        message.text,
+    )
+
+    if not raw_arg:
+        await message.answer(
+            f"ℹ️ <b>Usage:</b> <code>/fsub{slot} -1001234567890</code>\n\n"
+            "Provide the Telegram channel ID. Make sure the bot is an administrator in that channel."
+        )
+        return
+
+    raw_channel_id = raw_arg
+    bot = message.bot
+    if bot is None:
+        await message.answer("❌ Bot instance unavailable.")
+        return
+
+    async with get_session() as session:
+        admin = await guard_admin(
+            message, session, required_permission=AdminPermission.SETTINGS_MANAGE
+        )
+        if admin is None:
+            return
+
+        ok, msg, channel = await subscription_service.configure_fsub_channel(
+            session=session,
+            bot=bot,
+            slot=slot,
+            raw_channel_id=raw_channel_id,
+            actor_telegram_id=admin.telegram_id,
+        )
+
+    if not ok or channel is None:
+        await message.answer(f"❌ {html.escape(msg)}")
+        return
+
+    await message.answer(
+        f"✅ <b>Force Subscribe Channel {slot} Configured</b>\n\n"
+        f"📛 <b>Title:</b> {html.escape(channel.title)}\n"
+        f"🆔 <b>Channel ID:</b> <code>{channel.channel_id}</code>\n"
+        f"🔗 <b>Join URL:</b> {html.escape(channel.invite_url)}"
+    )
+
+
+async def _handle_remove_fsub(message: Message, slot: int) -> None:
+    if message.from_user is None:
+        return
+
+    async with get_session() as session:
+        admin = await guard_admin(
+            message, session, required_permission=AdminPermission.SETTINGS_MANAGE
+        )
+        if admin is None:
+            return
+
+        ok, msg = await subscription_service.remove_fsub_channel(
+            session=session,
+            slot=slot,
+            actor_telegram_id=admin.telegram_id,
+        )
+
+    prefix = "✅" if ok else "ℹ️"
+    await message.answer(f"{prefix} {html.escape(msg)}")
+
+
+@admin_router.message(Command("fsub1"))
+async def cmd_fsub1(message: Message, command: CommandObject) -> None:
+    """Configure mandatory Force Subscribe Channel 1."""
+    await _handle_set_fsub(message, slot=1, command=command)
+
+
+@admin_router.message(Command("fsub2"))
+async def cmd_fsub2(message: Message, command: CommandObject) -> None:
+    """Configure mandatory Force Subscribe Channel 2."""
+    await _handle_set_fsub(message, slot=2, command=command)
+
+
+async def _handle_set_secondary_fsub(message: Message, slot: int, command: CommandObject) -> None:
+    if message.from_user is None or message.bot is None:
+        return
+    raw_arg = (command.args or "").strip() if command else ""
+    if not raw_arg:
+        await message.answer(f"Usage: <code>/2sub{slot} -1001234567890</code>")
+        return
+    async with get_session() as session:
+        admin = await guard_admin(message, session, required_permission=AdminPermission.SETTINGS_MANAGE)
+        if admin is None:
+            return
+        ok, result, channel = await subscription_service.configure_secondary_fsub_channel(
+            session, message.bot, slot, raw_arg, admin.telegram_id
+        )
+    if not ok or channel is None:
+        await message.answer(f"❌ {html.escape(result)}")
+        return
+    await message.answer(
+        f"✅ <b>Fallback channel for slot {slot} set</b>\n"
+        f"📛 {html.escape(channel.title)} (<code>{channel.channel_id}</code>)\n"
+        f"🔗 {html.escape(channel.invite_url)}"
+    )
+
+
+async def _handle_set_fsub_threshold(message: Message, slot: int, command: CommandObject) -> None:
+    if message.from_user is None:
+        return
+    raw_arg = (command.args or "").strip() if command else ""
+    try:
+        threshold = int(raw_arg)
+    except ValueError:
+        await message.answer(f"Usage: <code>/setcount{slot} 100</code>")
+        return
+    async with get_session() as session:
+        admin = await guard_admin(message, session, required_permission=AdminPermission.SETTINGS_MANAGE)
+        if admin is None:
+            return
+        ok, result = await subscription_service.set_fsub_request_threshold(
+            session, slot, threshold, admin.telegram_id
+        )
+    await message.answer(("✅ " if ok else "❌ ") + html.escape(result))
+
+
+@admin_router.message(Command("2sub1"))
+async def cmd_2sub1(message: Message, command: CommandObject) -> None:
+    await _handle_set_secondary_fsub(message, 1, command)
+
+
+@admin_router.message(Command("2sub2"))
+async def cmd_2sub2(message: Message, command: CommandObject) -> None:
+    await _handle_set_secondary_fsub(message, 2, command)
+
+
+@admin_router.message(Command("setcount1"))
+async def cmd_setcount1(message: Message, command: CommandObject) -> None:
+    await _handle_set_fsub_threshold(message, 1, command)
+
+
+@admin_router.message(Command("setcount2"))
+async def cmd_setcount2(message: Message, command: CommandObject) -> None:
+    await _handle_set_fsub_threshold(message, 2, command)
+
+
+@admin_router.message(Command("unfsub1"))
+async def cmd_unfsub1(message: Message) -> None:
+    """Remove Force Subscribe Channel 1."""
+    await _handle_remove_fsub(message, slot=1)
+
+
+@admin_router.message(Command("unfsub2"))
+async def cmd_unfsub2(message: Message) -> None:
+    """Remove Force Subscribe Channel 2."""
+    await _handle_remove_fsub(message, slot=2)
+
+
+@admin_router.message(Command("fsubstatus"))
+async def cmd_fsubstatus(message: Message) -> None:
+    """Show current Force Subscribe configuration status."""
+    if message.from_user is None:
+        return
+
+    async with get_session() as session:
+        admin = await guard_admin(
+            message, session, required_permission=AdminPermission.SETTINGS_MANAGE
+        )
+        if admin is None:
+            return
+
+        channels = await subscription_service.get_configured_channels(session)
+        settings_rows = (
+            await session.execute(
+                select(subscription_service.Setting).where(
+                    subscription_service.Setting.key.like("fsub_channel_%")
+                )
+            )
+        ).scalars().all()
+        setting_values = {row.key: row.value or "" for row in settings_rows}
+
+    if not channels:
+        await message.answer(
+            "📢 <b>Force Subscribe Status</b>\n\n"
+            "🟢 <b>Status:</b> Inactive (no mandatory channels configured)\n\n"
+            "Use <code>/fsub1 <channel_id></code> or <code>/fsub2 <channel_id></code> to configure."
+        )
+        return
+
+    lines = [
+        "📢 <b>Force Subscribe Status</b>\n",
+        f"🟢 <b>Status:</b> Active ({len(channels)} channel(s) required)\n",
+    ]
+    for ch in channels:
+        secondary_id = setting_values.get(f"fsub_channel_{ch.slot}_secondary_id", "")
+        threshold = setting_values.get(f"fsub_channel_{ch.slot}_request_threshold", "")
+        lines.append(
+            f"<b>Channel {ch.slot}:</b>\n"
+            f"• <b>Title:</b> {html.escape(ch.title)}\n"
+            f"• <b>ID:</b> <code>{ch.channel_id}</code>\n"
+            f"• <b>Join URL:</b> {html.escape(ch.invite_url)}\n"
+            f"• <b>Fallback:</b> <code>{html.escape(secondary_id) if secondary_id else 'not set'}</code>\n"
+            f"• <b>Rotation threshold:</b> {html.escape(threshold) if threshold else 'disabled'}\n"
+        )
+    lines.append(
+        "Configure fallback with <code>/2sub1</code> or <code>/2sub2</code>, "
+        "and threshold with <code>/setcount1</code> or <code>/setcount2</code>."
+    )
+    await message.answer("\n".join(lines))
+
+
+@admin_router.message(Command("fsubqueue"))
+async def cmd_fsubqueue(message: Message) -> None:
+    """Show continuation queue health to admins with settings access."""
+    if message.from_user is None:
+        return
+    async with get_session() as session:
+        admin = await guard_admin(
+            message, session, required_permission=AdminPermission.SETTINGS_MANAGE
+        )
+        if admin is None:
+            return
+        status = await get_continuation_queue_status(session)
+        channels = await subscription_service.get_configured_channels(session)
+        settings_rows = (
+            await session.execute(
+                select(subscription_service.Setting).where(
+                    subscription_service.Setting.key.like("fsub_channel_%")
+                )
+            )
+        ).scalars().all()
+        setting_values = {row.key: row.value or "" for row in settings_rows}
+        request_counts = await subscription_service.get_fsub_request_counts(
+            session, {channel.channel_id for channel in channels}
+        )
+
+    age = status["oldest_ready_age_seconds"]
+    if age is None:
+        oldest_text = "none"
+    elif age < 60:
+        oldest_text = f"{age}s"
+    elif age < 3600:
+        oldest_text = f"{age // 60}m {age % 60}s"
+    else:
+        oldest_text = f"{age // 3600}h {(age % 3600) // 60}m"
+    lines = ["📊 <b>Force Subscribe Channels Status</b> 📊", ""]
+    if not channels:
+        lines.append("No mandatory FSub channels are configured.")
+    for channel in channels:
+        prefix = f"fsub_channel_{channel.slot}"
+        threshold = setting_values.get(f"{prefix}_request_threshold") or "None"
+        secondary_title = setting_values.get(f"{prefix}_secondary_title", "").strip()
+        secondary_id = setting_values.get(f"{prefix}_secondary_id", "").strip()
+        secondary = (
+            f"{html.escape(secondary_title)} (<code>{html.escape(secondary_id)}</code>)"
+            if secondary_id
+            else "Not Set"
+        )
+        lines.extend([
+            f"─── <b>Channel {channel.slot}</b> ───",
+            f"🆔 Chat ID: <code>{channel.channel_id}</code>",
+            f"📝 Chat Name: {html.escape(channel.title)}",
+            f'🔗 Invite Link: <a href="{html.escape(channel.invite_url, quote=True)}">Click Here</a>',
+            f"👥 Total Requests: {request_counts.get(channel.channel_id, 0)}",
+            f"📊 Count Threshold: {html.escape(threshold)}",
+            f"🔄 Secondary Channel: {secondary}",
+            "",
+        ])
+    lines.extend([
+        "📊 <b>Continuation Queue</b>",
+        f"🟡 Ready: <b>{status['READY']}</b>",
+        f"🔵 Processing: <b>{status['PROCESSING']}</b>",
+        f"✅ Completed: <b>{status['COMPLETED']}</b>",
+        f"🔴 Failed: <b>{status['FAILED']}</b>",
+        f"⏱ Oldest ready job: <b>{oldest_text}</b>",
+    ])
+    await message.answer("\n".join(lines))
