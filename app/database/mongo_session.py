@@ -13,7 +13,15 @@ import re
 import time
 
 from sqlalchemy.sql import operators
-from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, BindParameter, ClauseElement
+from sqlalchemy.sql.elements import (
+    BinaryExpression,
+    BooleanClauseList,
+    BindParameter,
+    ClauseElement,
+    False_,
+    Null,
+    True_,
+)
 from sqlalchemy.sql.functions import Function
 from sqlalchemy.sql.selectable import Select
 from sqlalchemy import inspect
@@ -29,6 +37,12 @@ def _name(node: Any) -> str | None:
 
 
 def _value(node: Any) -> Any:
+    if isinstance(node, True_):
+        return True
+    if isinstance(node, False_):
+        return False
+    if isinstance(node, Null):
+        return None
     if isinstance(node, BindParameter):
         return node.value
     if hasattr(node, "value") and not isinstance(node, ClauseElement):
