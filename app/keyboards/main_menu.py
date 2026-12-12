@@ -1,8 +1,13 @@
-"""Main menu keyboard — persistent ReplyKeyboardMarkup."""
+"""Main menu keyboards — persistent ReplyKeyboardMarkup and /start InlineKeyboardMarkup."""
 
 from __future__ import annotations
 
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import (
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    KeyboardButton,
+    ReplyKeyboardMarkup,
+)
 
 from app.keyboards.navigation import (
     BTN_ADMIN_PANEL,
@@ -11,6 +16,27 @@ from app.keyboards.navigation import (
     BTN_MALAYALAM_LATEST,
     BTN_MOVIE_REQUEST,
 )
+
+CB_START_LATEST = "start:latest"
+CB_START_DUBBED = "start:dubbed"
+CB_START_REQUEST = "start:request"
+CB_START_HOW_TO_DOWNLOAD = "start:how_to_download"
+
+
+def get_start_inline_keyboard() -> InlineKeyboardMarkup:
+    """Create quick-action inline buttons for the /start welcome card."""
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="🎬 Latest Movies", callback_data=CB_START_LATEST),
+                InlineKeyboardButton(text="🌍 Dubbed Movies", callback_data=CB_START_DUBBED),
+            ],
+            [
+                InlineKeyboardButton(text="📩 Request Movie", callback_data=CB_START_REQUEST),
+                InlineKeyboardButton(text="📥 How to Download", callback_data=CB_START_HOW_TO_DOWNLOAD),
+            ],
+        ]
+    )
 
 
 def get_main_menu_keyboard(is_admin: bool = False) -> ReplyKeyboardMarkup:

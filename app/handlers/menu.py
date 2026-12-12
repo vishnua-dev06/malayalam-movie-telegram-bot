@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import html
+
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, Message
 
 from app.core.logging import get_logger
+from app.database import connection as db_connection
 from app.database.connection import get_session
-from app.keyboards.main_menu import get_main_menu_keyboard
+from app.handlers.subscription import send_fsub_prompt
+from app.keyboards.main_menu import (
+    CB_START_DUBBED,
+    CB_START_HOW_TO_DOWNLOAD,
+    CB_START_LATEST,
+    CB_START_REQUEST,
+    get_main_menu_keyboard,
+    get_start_inline_keyboard,
+)
 from app.keyboards.navigation import (
     BTN_BACK,
     BTN_CANCEL,
@@ -21,7 +32,7 @@ from app.keyboards.navigation import (
     BTN_MOVIE_REQUEST,
     get_go_back_keyboard,
 )
-from app.services import admin_service, catalogue_service, user_service
+from app.services import admin_service, catalogue_service, subscription_service, user_service
 from app.states.catalogue import CatalogueStates, NavigationContext
 
 logger = get_logger(__name__)
@@ -73,6 +84,23 @@ async def return_to_main_menu(
     )
 
 
+def build_start_welcome_text(first_name: str | None) -> str:
+    """Build the personalized /start welcome card text."""
+    name = html.escape(first_name.strip()) if first_name and first_name.strip() else "there"
+    return (
+        f"👋 <b>Hello, {name}!</b>\n"
+        "Welcome to <b>Malayalam Movie Catalogue Bot</b> 🎬\n\n"
+        "<blockquote>"
+        "✨ <b>What you can do here:</b>\n"
+        "• 🎬 Browse <b>Malayalam Latest Movies</b> by year\n"
+        "• 🌍 Explore <b>Malayalam Dubbed Movies</b>\n"
+        "• 📩 Submit a <b>Movie Request</b> if a title is missing\n"
+        "• 📥 View the <b>How to Download</b> guide"
+        "</blockquote>\n\n"
+        "Tap a quick button below to get started:"
+    )
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
@@ -84,9 +112,11 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.set_state(CatalogueStates.MAIN_MENU)
 
     await message.answer(
-        "👋 <b>Malayalam Movie Catalogue Bot</b>\n\n"
-        "Welcome! Browse Malayalam Latest Movies, Malayalam Dubbed Movies, or request a movie.\n"
-        "Use the menu below to navigate.",
+        build_start_welcome_text(message.from_user.first_name),
+        reply_markup=get_start_inline_keyboard(),
+    )
+    await message.answer(
+        "🏠 <b>Main Menu</b>\nUse the keyboard below anytime to navigate.",
         reply_markup=get_main_menu_keyboard(is_admin=is_adm),
     )
     writer = getattr(getattr(message, "bot", None), "_user_activity_writer", None)
@@ -247,3 +277,98 @@ async def menu_unrecognized_input(message: Message, state: FSMContext) -> None:
             )
         ),
     )
+
+
+async def _verify_callback_fsub(
+    callback: CallbackQuery,
+    message: Message,
+    state: FSMContext,
+    *,
+    action_text: str,
+) -> bool:
+    """Enforce Force Subscribe for protected /start inline buttons."""
+    if getattr(message.chat, "type", "private") != "private":
+        return True
+    if get_session is db_connection.get_session and db_connection._database is None:
+        return True
+
+    bot = callback.bot or getattr(message, "bot", None)
+    try:
+        async with get_session() as session:
+            channels, result = await subscription_service.verify_user_access(
+                session, bot, callback.from_user.id
+            )
+    except Exception:
+        logger.exception("FSub verification failed for %s", callback.from_user.id)
+        await message.answer("⚠️ Subscription verification is temporarily unavailable. Please try again shortly.")
+        return False
+
+    if result.is_subscribed:
+        return True
+
+    saved_state = await state.get_state()
+    saved_data = await state.get_data()
+    user_message = (
+        message.model_copy(update={"from_user": callback.from_user})
+        if hasattr(message, "model_copy")
+        else message
+    )
+    await send_fsub_prompt(
+        user_message,
+        channels,
+        missing_channels=result.missing_channels,
+        original_text=action_text,
+        original_state=saved_state,
+        original_state_data=saved_data,
+    )
+    return False
+
+
+@router.callback_query(F.data.startswith("start:"))
+async def handle_start_inline_action(callback: CallbackQuery, state: FSMContext) -> None:
+    """Route quick-action inline buttons from the /start welcome message."""
+    await callback.answer()
+    message = callback.message
+    if not isinstance(message, Message) or callback.from_user is None:
+        return
+
+    action = callback.data or ""
+    if action == CB_START_HOW_TO_DOWNLOAD:
+        await state.set_state(CatalogueStates.HOW_TO_DOWNLOAD)
+        is_adm = await _is_user_admin(callback.from_user.id, callback.bot or getattr(message, "bot", None))
+        await message.answer(
+            DOWNLOAD_TUTORIAL_TEXT,
+            reply_markup=get_main_menu_keyboard(is_admin=is_adm),
+        )
+        return
+
+    action_map = {
+        CB_START_LATEST: BTN_MALAYALAM_LATEST,
+        CB_START_DUBBED: BTN_MALAYALAM_DUBBED,
+        CB_START_REQUEST: BTN_MOVIE_REQUEST,
+    }
+    action_text = action_map.get(action)
+    if action_text is None:
+        return
+
+    if not await _verify_callback_fsub(callback, message, state, action_text=action_text):
+        return
+
+    if action == CB_START_LATEST:
+        await _open_category_years(
+            message,
+            state,
+            slug="malayalam-movies",
+            fallback_name="Malayalam Latest Movies",
+        )
+    elif action == CB_START_DUBBED:
+        await _open_category_years(
+            message,
+            state,
+            slug="malayalam-dubbed",
+            fallback_name="Malayalam Dubbed Movies",
+        )
+    elif action == CB_START_REQUEST:
+        from app.handlers.movie_request import start_movie_request
+
+        await start_movie_request(message, state)
