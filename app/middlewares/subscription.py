@@ -33,9 +33,7 @@ class ForceSubscribeMiddleware(BaseMiddleware):
             current = await state.get_state()
             if current and current.startswith(_ADMIN_STATES):
                 return await handler(event, data)
-        if text in {BTN_ADMIN_PANEL, BTN_MOVIE_REQUESTS_ADMIN} and get_session is db_connection.get_session and db_connection._session_factory is None:
-            return await handler(event, data)
-        if get_session is db_connection.get_session and db_connection._session_factory is None:
+        if get_session is db_connection.get_session and db_connection._database is None:
             return await handler(event, data)
         bot = data.get("bot") or event.bot
         writer = getattr(bot, "_user_activity_writer", None)
