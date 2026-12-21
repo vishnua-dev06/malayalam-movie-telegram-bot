@@ -92,7 +92,7 @@ async def show_admin_panel(message: Message, state: FSMContext) -> None:
         )
 
 
-@router.message(F.text == "🏠 User Menu", StateFilter(None, AdminMgmtStates))
+@router.message(F.text == "🏠 User Menu", StateFilter(None, CatalogueStates.MAIN_MENU, AdminMgmtStates))
 async def handle_user_menu(message: Message, state: FSMContext) -> None:
     """Return to user main menu from admin panel."""
     await state.clear()
@@ -108,7 +108,8 @@ async def handle_user_menu(message: Message, state: FSMContext) -> None:
 
 
 @router.message(
-    F.text.in_({"📂 Movie Management", "🎬 Movie Management"}), StateFilter(None)
+    F.text.in_({"📂 Movie Management", "🎬 Movie Management"}),
+    StateFilter(None, CatalogueStates.MAIN_MENU),
 )
 async def handle_movie_management_menu(message: Message, state: FSMContext) -> None:
     """Display standardized Movie Management Reply Keyboard."""
@@ -133,9 +134,9 @@ async def handle_movie_management_menu(message: Message, state: FSMContext) -> N
         )
 
 
-@router.message(F.text == "👥 Admin Management", StateFilter(None))
+@router.message(F.text == "👥 Admin Management", StateFilter(None, CatalogueStates.MAIN_MENU))
 @router.message(
-    F.text == "🔙 Back to Admin Management", StateFilter(None, AdminMgmtStates)
+    F.text == "🔙 Back to Admin Management", StateFilter(None, CatalogueStates.MAIN_MENU, AdminMgmtStates)
 )
 async def handle_admin_management_menu(message: Message, state: FSMContext) -> None:
     """Open administrator management menu (OWNER only)."""
@@ -162,7 +163,7 @@ async def handle_admin_management_menu(message: Message, state: FSMContext) -> N
         )
 
 
-@router.message(F.text == "📊 Statistics", StateFilter(None))
+@router.message(F.text == "📊 Statistics", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def handle_admin_stats_menu(message: Message, state: FSMContext) -> None:
     """Display real-time catalogue and system statistics."""
     async with get_session() as session:
@@ -188,7 +189,7 @@ async def handle_admin_stats_menu(message: Message, state: FSMContext) -> None:
         )
 
 
-@router.message(F.text == "📥 Pending Uploads", StateFilter(None))
+@router.message(F.text == "📥 Pending Uploads", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def handle_pending_uploads_view(message: Message, state: FSMContext) -> None:
     """Stage 2 inspection of recently detected storage-channel uploads and matching results."""
     import json

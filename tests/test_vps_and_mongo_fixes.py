@@ -453,3 +453,50 @@ def test_log_channel_worker_falls_back_to_plain_text_on_bad_request() -> None:
         assert calls[1]["parse_mode"] is None
 
     asyncio.run(run())
+
+
+def test_add_movie_and_request_reject_navigation_buttons_as_title() -> None:
+    from types import SimpleNamespace
+
+    from app.handlers import admin_movie, movie_request
+
+    async def run() -> None:
+        answers: list[str] = []
+
+        async def _answer(text, **_kwargs):
+            answers.append(text)
+
+        class _SessionCtx:
+            async def __aenter__(self):
+                return object()
+
+            async def __aexit__(self, *_args):
+                return False
+
+        msg = SimpleNamespace(
+            text="⬅️ Go Back",
+            from_user=SimpleNamespace(id=101),
+            answer=_answer,
+        )
+        state = SimpleNamespace(update_data=AsyncMock(), set_state=AsyncMock())
+
+        with (
+            patch.object(admin_movie, "get_session", return_value=_SessionCtx()),
+            patch.object(
+                admin_movie,
+                "guard_admin",
+                AsyncMock(return_value=SimpleNamespace(telegram_id=101)),
+            ),
+        ):
+            await admin_movie.process_movie_title(msg, state)
+
+        assert "menu button" in answers[0].lower()
+        state.update_data.assert_not_awaited()
+        state.set_state.assert_not_awaited()
+
+        answers.clear()
+        await movie_request.handle_request_title(msg, state)
+        assert "menu button" in answers[0].lower()
+        state.update_data.assert_not_awaited()
+
+    asyncio.run(run())

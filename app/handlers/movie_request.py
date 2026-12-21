@@ -68,6 +68,20 @@ async def handle_request_cancel(message: Message, state: FSMContext) -> None:
 @router.message(MovieRequestStates.waiting_for_title)
 async def handle_request_title(message: Message, state: FSMContext) -> None:
     title = " ".join((message.text or "").strip().split())
+    if title in {
+        "⬅️ Go Back",
+        "🔙 BACK",
+        "🎬 Malayalam Latest Movies",
+        "🌍 Malayalam Dubbed Movies",
+        "📩 Movie Request",
+        "📥 How to Download",
+        "🏠 Main Menu",
+    }:
+        await message.answer(
+            "⚠️ That is a menu button, not a movie name. Please enter the movie name (or tap ❌ Cancel):",
+            reply_markup=get_request_cancel_keyboard(),
+        )
+        return
     if not title:
         await message.answer(
             "⚠️ Please enter a valid movie name (or tap ❌ Cancel):",

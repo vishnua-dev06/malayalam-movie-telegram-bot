@@ -41,6 +41,7 @@ from app.keyboards.admin_menu import (
     get_movie_skip_cancel_keyboard,
 )
 from app.services import audit_service, catalogue_service, movie_admin_service
+from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieAddStates
 from app.utils.validators import is_valid_release_year
 
@@ -397,17 +398,37 @@ async def show_movie_preview(
 # --- Workflow Entrypoint ---
 
 
-@router.message(Command("addmovie"), StateFilter(None))
-@router.message(F.text == "🎬 Add Movie", StateFilter(None))
+_RESERVED_NAV_BUTTONS = frozenset({
+    "⬅️ Go Back",
+    "🔙 BACK",
+    "❌ CANCEL",
+    "❌ Cancel",
+    "🏠 Main Menu",
+    "🏠 User Menu",
+    "🏠 Admin Dashboard",
+    "🏠 ADMIN DASHBOARD",
+    "🔐 Admin Panel",
+    "🎬 Add Movie",
+    "✏️ Edit Movie",
+    "🗑 Delete Movie",
+    "🎬 Malayalam Latest Movies",
+    "🌍 Malayalam Dubbed Movies",
+    "📩 Movie Request",
+    "📥 How to Download",
+})
+
+
+@router.message(Command("addmovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(F.text == "🎬 Add Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def start_add_movie(message: Message, state: FSMContext) -> None:
     """Initiate Add Movie workflow with permission guard and audit logging."""
-    await state.clear()
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
         )
         if admin is None:
             return
+        await state.clear()
 
         await audit_service.log_audit_event(
             session=session,
@@ -513,6 +534,13 @@ async def process_movie_title(message: Message, state: FSMContext) -> None:
             )
             return
 
+        if raw_title in _RESERVED_NAV_BUTTONS:
+            await message.answer(
+                "⚠️ That is a menu button, not a movie title. Please enter the movie title (or tap <b>❌ CANCEL</b>):",
+                reply_markup=get_movie_cancel_keyboard(),
+            )
+            return
+
         if len(raw_title) > 256:
             await message.answer(
                 "⚠️ Movie title cannot exceed 256 characters. Please enter a shorter title:",
@@ -573,6 +601,14 @@ async def process_movie_description(message: Message, state: FSMContext) -> None
             return
 
         desc = (message.text or "").strip()
+        if desc in _RESERVED_NAV_BUTTONS:
+            await message.answer(
+                "⚠️ That is a menu button, not a description. Enter a description, tap <b>⏭ Skip Description</b>, or tap <b>❌ CANCEL</b>:",
+                reply_markup=get_movie_skip_cancel_keyboard(
+                    skip_text="⏭ Skip Description",
+                ),
+            )
+            return
         if len(desc) > 3000:
             await message.answer(
                 "⚠️ Description is too long (maximum 3000 characters). Please enter a shorter description:",

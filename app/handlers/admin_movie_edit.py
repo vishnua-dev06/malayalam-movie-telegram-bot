@@ -49,6 +49,7 @@ from app.keyboards.admin_menu import (
     get_movie_edit_success_keyboard,
 )
 from app.services import audit_service, catalogue_service, movie_admin_service
+from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieEditStates
 from app.utils.validators import is_valid_release_year
 
@@ -445,17 +446,17 @@ _LINK_TYPE_TEXT_MAP = {
 # --- Edit Movie Entrypoint ---
 
 
-@router.message(Command("editmovie"), StateFilter(None))
-@router.message(F.text == "✏️ Edit Movie", StateFilter(None))
+@router.message(Command("editmovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(F.text == "✏️ Edit Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def start_edit_movie(message: Message, state: FSMContext) -> None:
     """Initiate Edit Movie search workflow."""
-    await state.clear()
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
         )
         if admin is None:
             return
+        await state.clear()
 
         await audit_service.log_audit_event(
             session=session,

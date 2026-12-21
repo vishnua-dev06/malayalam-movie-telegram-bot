@@ -39,6 +39,7 @@ from app.keyboards.admin_menu import (
     get_movie_delete_success_keyboard,
 )
 from app.services import audit_service, movie_admin_service
+from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieDeleteStates
 
 logger = get_logger(__name__)
@@ -238,17 +239,17 @@ async def _render_search_results_page(
 # --- 1. Entrypoints ---
 
 
-@router.message(Command("deletemovie"), StateFilter(None))
-@router.message(F.text == "🗑 Delete Movie", StateFilter(None))
+@router.message(Command("deletemovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(F.text == "🗑 Delete Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def start_delete_movie(message: Message, state: FSMContext) -> None:
     """Initiate Delete Movie search workflow using ReplyKeyboardMarkup."""
-    await state.clear()
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
         )
         if admin is None:
             return
+        await state.clear()
 
         # Audit event
         await audit_service.log_audit_event(
