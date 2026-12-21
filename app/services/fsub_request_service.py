@@ -362,7 +362,10 @@ async def get_continuation_queue_status(session) -> dict[str, int | None]:
     counts = {str(row["_id"]).upper(): int(row["count"]) for row in counts_rows}
     oldest = await db.fsub_continuation_jobs.find_one({"state": "READY"},
         {"_id": 0, "created_at": 1}, sort=[("created_at", 1)])
-    age = max(0, int((utcnow() - oldest["created_at"]).total_seconds())) if oldest else None
+    oldest_dt = oldest.get("created_at") if oldest else None
+    if oldest_dt is not None and oldest_dt.tzinfo is None:
+        oldest_dt = oldest_dt.replace(tzinfo=UTC)
+    age = max(0, int((utcnow() - oldest_dt).total_seconds())) if oldest_dt is not None else None
     return {"READY": counts.get("READY", 0), "PROCESSING": counts.get("PROCESSING", 0),
             "COMPLETED": counts.get("COMPLETED", 0), "FAILED": counts.get("FAILED", 0),
             "oldest_ready_age_seconds": age}

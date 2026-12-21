@@ -536,17 +536,26 @@ async def process_confirm_delete_movie(message: Message, state: FSMContext) -> N
         # Set transient deleting state (race condition / double-click protection)
         await state.set_state(MovieDeleteStates.deleting)
 
-        success, msg, deleted_movie = await movie_admin_service.soft_delete_movie(
-            session=session,
-            actor_telegram_id=admin.telegram_id,
-            movie_id=selected_movie_id,
-        )
+        try:
+            success, msg, deleted_movie = await movie_admin_service.soft_delete_movie(
+                session=session,
+                actor_telegram_id=admin.telegram_id,
+                movie_id=selected_movie_id,
+            )
+        except Exception as exc:
+            logger.exception("Unexpected error soft-deleting movie %s: %s", selected_movie_id, exc)
+            await state.set_state(MovieDeleteStates.confirming)
+            await message.answer(
+                "❌ Deletion failed due to an unexpected error. Please try again or cancel.",
+                reply_markup=get_movie_delete_confirm_keyboard(),
+            )
+            return
 
         if not success:
             # Failure recovery: restore confirmation state
             await state.set_state(MovieDeleteStates.confirming)
             await message.answer(
-                f"❌ Deletion failed: {msg}\n\nYou may try again or cancel:",
+                f"❌ Deletion failed: {html.escape(msg)}\n\nYou may try again or cancel:",
                 reply_markup=get_movie_delete_confirm_keyboard(),
             )
             return

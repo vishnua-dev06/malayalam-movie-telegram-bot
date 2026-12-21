@@ -872,7 +872,7 @@ async def keep_edit_year(message: Message, state: FSMContext) -> None:
 async def process_edit_year(message: Message, state: FSMContext) -> None:
     """Process updated release year with integer & range validation."""
     text = (message.text or "").strip()
-    if not text.isdigit():
+    if not (text.isascii() and text.isdigit()):
         await message.answer(
             "⚠️ Please enter a valid 4-digit numeric year (e.g. 2024):",
             reply_markup=get_movie_edit_field_keyboard("year"),
@@ -1181,6 +1181,9 @@ async def start_edit_link_label(message: Message, state: FSMContext) -> None:
     F.text.in_({"⏭ Keep Current", "🔙 Back to Edit Menu"}),
 )
 async def keep_edit_link_label(message: Message, state: FSMContext) -> None:
+    if (message.text or "").strip() == "🔙 Back to Edit Menu":
+        await show_movie_edit_menu(message, state)
+        return
     data = await state.get_data()
     await show_single_link_detail(message, state, data.get("editing_link_idx", 0))
 
@@ -1227,6 +1230,9 @@ async def start_edit_link_url(message: Message, state: FSMContext) -> None:
     F.text.in_({"⏭ Keep Current", "🔙 Back to Edit Menu"}),
 )
 async def keep_edit_link_url(message: Message, state: FSMContext) -> None:
+    if (message.text or "").strip() == "🔙 Back to Edit Menu":
+        await show_movie_edit_menu(message, state)
+        return
     data = await state.get_data()
     await show_single_link_detail(message, state, data.get("editing_link_idx", 0))
 
@@ -1238,7 +1244,9 @@ async def process_edit_link_url(message: Message, state: FSMContext) -> None:
     try:
         validate_url(clean_url)
     except ValueError as ve:
-        await message.answer(f"⚠️ {ve}\nPlease enter a valid URL starting with https://:")
+        await message.answer(
+            f"⚠️ {html.escape(str(ve))}\nPlease enter a valid URL starting with https://:"
+        )
         return
 
     if len(clean_url) > 1024:
@@ -1310,7 +1318,9 @@ async def process_add_link_url(message: Message, state: FSMContext) -> None:
     try:
         validate_url(clean_url)
     except ValueError as ve:
-        await message.answer(f"⚠️ {ve}\nPlease enter a valid URL starting with https://:")
+        await message.answer(
+            f"⚠️ {html.escape(str(ve))}\nPlease enter a valid URL starting with https://:"
+        )
         return
 
     if len(clean_url) > 1024:
@@ -1319,6 +1329,10 @@ async def process_add_link_url(message: Message, state: FSMContext) -> None:
 
     data = await state.get_data()
     links = list(data.get("links", []))
+    if len(links) >= MAX_LINKS_PER_MOVIE:
+        await message.answer(f"⚠️ Maximum of {MAX_LINKS_PER_MOVIE} links reached.")
+        await show_edit_links_menu(message, state)
+        return
     links.append({
         "link_type": data["new_link_type"],
         "label": data["new_link_label"],

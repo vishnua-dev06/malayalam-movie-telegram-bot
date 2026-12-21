@@ -261,8 +261,14 @@ class MongoSession:
         if instance is not None:
             mapper = inspect(type(instance))
             pk = mapper.primary_key[0].key
-            key = (type(instance).__tablename__, getattr(instance, pk))
-            self._tracked.setdefault(key, (instance, _model_document(instance).copy()))
+            identity = getattr(instance, pk)
+            if identity is None:
+                return instance
+            key = (type(instance).__tablename__, identity)
+            existing = self._tracked.get(key)
+            if existing is not None:
+                return existing[0]
+            self._tracked[key] = (instance, _model_document(instance).copy())
         return instance
 
     async def execute(self, statement):

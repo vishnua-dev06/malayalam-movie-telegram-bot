@@ -290,10 +290,15 @@ async def menu_idle_back_or_cancel(message: Message, state: FSMContext) -> None:
 @router.message(StateFilter(None, CatalogueStates.MAIN_MENU), F.text)
 async def menu_unrecognized_input(message: Message, state: FSMContext) -> None:
     """Guide users back to menu browsing; free-text movie search is disabled."""
-    if not (message.text or "").strip() or (message.text or "").startswith("/"):
+    text = (message.text or "").strip()
+    if not text or text.startswith("/"):
         return
+    if text.startswith(("📅 ", "🎬 ")) and text not in {BTN_MALAYALAM_LATEST, BTN_MALAYALAM_DUBBED}:
+        prompt = "⚠️ That menu button expired. Please select a category below to browse again."
+    else:
+        prompt = "Please use the menu buttons to browse movies. Typing a movie title is not supported."
     await message.answer(
-        "Please use the menu buttons to browse movies. Typing a movie title is not supported.",
+        prompt,
         reply_markup=get_main_menu_keyboard(
             is_admin=await _is_user_admin(
                 message.from_user.id if message.from_user else None,

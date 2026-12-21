@@ -402,15 +402,16 @@ async def maybe_rotate_fsub_channel(
     })
     if int(count or 0) < threshold:
         return False
-    invalidate_fsub_config_cache()
     secondary_id, secondary_title, secondary_url = secondary
     fallback = rows.get(secondary_id)
-    if fallback and fallback.value:
+    fallback_url = (rows.get(secondary_url, {}).get("value") or "").strip()
+    if fallback and (fallback.get("value") or "").strip() and fallback_url:
         # Promote fallback and clear fallback fields; this rotation happens once.
         for target_key, source_key in zip(primary, secondary):
             source = rows.get(source_key, {})
+            value = source.get("value") or ""
             await get_database().settings.update_one(
-                {"key": target_key}, {"$set": {"value": source.get("value"),
+                {"key": target_key}, {"$set": {"value": value,
                     "updated_by": actor_telegram_id, "updated_at": datetime.now(timezone.utc)},
                     "$setOnInsert": {"key": target_key, "id": await next_id("settings")}}, upsert=True
             )
@@ -425,6 +426,7 @@ async def maybe_rotate_fsub_channel(
         for key in primary:
             if rows.get(key):
                 await get_database().settings.update_one({"key": key}, {"$set": {"value": "", "updated_by": actor_telegram_id}})
+    invalidate_fsub_config_cache()
     logger.info("Rotated Force Subscribe channel slot=%s after threshold=%s", slot, threshold)
     return True
 
@@ -448,7 +450,13 @@ async def check_user_subscription(
     # confirmation as satisfied so FSub is not repeated.
     to_check = [c for c in channels if c.channel_id not in requested_channel_ids]
     members = await _fetch_membership_results(bot, user_id, to_check)
-    return _build_subscription_result(channels, to_check, members, user_id=user_id)
+    return _build_subscription_result(
+        channels,
+        to_check,
+        members,
+        requested_channel_ids=requested_channel_ids,
+        user_id=user_id,
+    )
 
 
 async def _fetch_membership_results(
@@ -497,9 +505,10 @@ def _build_subscription_result(
             if _extract_status(member) not in SUBSCRIBED_STATUSES:
                 missing.append(channel)
             continue
+        unconfirmed = [c for c in channels if c.channel_id not in requested_channel_ids]
         return SubscriptionCheckResult(
             is_subscribed=False,
-            missing_channels=list(channels),
+            missing_channels=unconfirmed or list(checked_channels),
             api_error=True,
             error_message="Subscription verification is temporarily unavailable. Please try again shortly.",
         )

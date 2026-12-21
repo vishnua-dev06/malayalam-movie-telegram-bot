@@ -258,9 +258,9 @@ async def cmd_clone_activate(message: Message, command: CommandObject) -> None:
     async with get_session() as session:
         ok, detail = await activate_clone(session, clone_id)
     if not ok:
-        await message.answer(f"Could not activate clone: {detail}")
+        await message.answer(f"Could not activate clone: {html.escape(detail)}")
         return
-    notes = [detail]
+    notes = [html.escape(detail)]
     if settings.CLONE_SUPERVISOR_ENABLED:
         notes.append("The clone process starts within a few seconds.")
     else:
@@ -287,4 +287,4 @@ async def cmd_clone_stop(message: Message) -> None:
         if admin is None or not admin.has_permission(AdminPermission.CLONES_MANAGE):
             return
         ok, detail = await deactivate_active_clone(session)
-    await message.answer(detail)
+    await message.answer(html.escape(detail))

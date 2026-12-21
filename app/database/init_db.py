@@ -133,6 +133,10 @@ async def create_indexes() -> None:
         partialFilterExpression={"is_active": True, "is_main_bot": False},
         name="uq_bot_instances_one_active_clone",
     )
+    await db.fsm_states.create_index([("key", 1)], unique=True, name="uq_fsm_states_key")
+    await db.fsm_states.create_index(
+        [("updated_at", 1)], expireAfterSeconds=30 * 86400, name="ix_fsm_states_ttl"
+    )
 
 
 async def seed_defaults() -> None:

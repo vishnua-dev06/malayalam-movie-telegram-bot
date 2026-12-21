@@ -131,8 +131,24 @@ async def create_movie(
     title = data.get("title", "")
     release_year = data.get("release_year")
     category_id = data.get("category_id")
-    links_data = data.get("links", [])
-    media_files_data = data.get("media_files", [])
+    links_data = data.get("links") or []
+    raw_media_files = data.get("media_files") or []
+    # Deduplicate uploaded files before inserting to avoid unique-index failures mid-batch.
+    media_files_data: list[dict[str, Any]] = []
+    seen_file_ids: set[str] = set()
+    seen_unique_ids: set[str] = set()
+    for mf in raw_media_files:
+        fid = (mf.get("telegram_file_id") or "").strip()
+        uid = (mf.get("telegram_file_unique_id") or "").strip()
+        if fid and fid in seen_file_ids:
+            continue
+        if uid and uid in seen_unique_ids:
+            continue
+        if fid:
+            seen_file_ids.add(fid)
+        if uid:
+            seen_unique_ids.add(uid)
+        media_files_data.append(mf)
 
     is_valid, err_msg = await validate_movie_data(
         session=session,
@@ -210,7 +226,8 @@ async def create_movie(
             )
             session.add(media_item)
 
-        # 4. Audit logging on success
+        # 4. Commit database changes before recording success audit event
+        await session.commit()
         details = (
             f"Created movie '{movie.title}' (id={movie.id}, "
             f"year={movie.release_year}, category_id={movie.category_id}, "
@@ -223,7 +240,6 @@ async def create_movie(
             success=True,
             details=details,
         )
-        await session.commit()
         return True, "Movie created successfully.", movie
 
     except Exception as exc:
@@ -459,10 +475,7 @@ async def update_movie(
                     "old_count": len(existing_links),
                     "new_count": len(new_links),
                 }
-                for el in existing_links:
-                    await session.delete(el)
-                await session.flush()
-
+                # Insert replacement links before removing old ones so a failure never leaves zero links.
                 for lk_info in new_links:
                     new_link_obj = MovieLink(
                         movie_id=movie.id,
@@ -472,8 +485,13 @@ async def update_movie(
                         is_active=True,
                     )
                     session.add(new_link_obj)
+                await session.flush()
 
-        # 5. Audit logging on success
+                for el in existing_links:
+                    await session.delete(el)
+
+        # 5. Commit database changes before recording success audit event
+        await session.commit()
         changed_names = list(changed_fields.keys())
         details = (
             f"Updated movie '{movie.title}' (id={movie.id}, "
@@ -486,7 +504,6 @@ async def update_movie(
             success=True,
             details=details,
         )
-        await session.commit()
         return True, "Movie updated successfully.", movie, changed_fields
 
     except Exception as exc:

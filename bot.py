@@ -15,7 +15,6 @@ import sys
 from aiogram import Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
-from aiogram.fsm.storage.memory import MemoryStorage
 
 from app.core.config import ConfigError, get_settings
 from app.core.logging import get_logger, setup_logging
@@ -41,6 +40,7 @@ from app.services.runtime_settings_service import (
 )
 from app.services.startup_service import notify_admins_bot_restarted
 from app.services.telegram_session import RateLimitedAiohttpSession
+from app.services.mongo_fsm_storage import MongoFSMStorage
 from app.services.request_timing import UpdateTimingMiddleware, set_timing_enabled, timing_enabled
 from app.services.user_activity_worker import UserActivityWriter
 
@@ -137,7 +137,7 @@ async def main() -> int:
         default=DefaultBotProperties(parse_mode=ParseMode.HTML),
     )
     setattr(bot, "_public_clone", args.clone_id is not None)
-    storage = MemoryStorage()
+    storage = MongoFSMStorage()
     dispatcher = Dispatcher(storage=storage)
     set_timing_enabled(settings.BOT_TIMING_ENABLED or timing_enabled())
     if timing_enabled():

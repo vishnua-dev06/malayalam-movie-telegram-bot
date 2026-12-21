@@ -222,7 +222,7 @@ class UploadNotificationBatcher:
             msg_ids += f" (+{count - 15} more)"
 
         if m_status == MatchingStatus.AUTO_MATCHED.value:
-            matched_name = html.escape(batch.matched_movie_title or title_str)
+            matched_name = html.escape(batch.matched_movie_title) if batch.matched_movie_title else title_str
             yr_suffix = f" ({year_str})" if batch.detected_year else ""
             quality_str = html.escape(batch.quality or "Unknown")
             text = (
@@ -236,7 +236,7 @@ class UploadNotificationBatcher:
             return text, None
 
         if m_status == MatchingStatus.MATCHED.value:
-            matched_name = html.escape(batch.matched_movie_title or title_str)
+            matched_name = html.escape(batch.matched_movie_title) if batch.matched_movie_title else title_str
             text = (
                 "🎬 <b>MOVIE DETECTED</b>\n\n"
                 f"<b>Detected title:</b> {title_str}\n"

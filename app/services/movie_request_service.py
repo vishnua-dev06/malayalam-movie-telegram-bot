@@ -56,8 +56,8 @@ async def create_movie_request(
             MovieRequestStatus.APPROVED.value,
         ]),
         MovieRequest.created_at >= cutoff,
-    )
-    existing = (await session.execute(dup_stmt)).scalar_one_or_none()
+    ).limit(1)
+    existing = (await session.execute(dup_stmt)).scalars().first()
     if existing is not None:
         return (
             False,

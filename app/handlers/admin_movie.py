@@ -606,7 +606,7 @@ async def process_movie_year(message: Message, state: FSMContext) -> None:
             return
 
         raw_year = (message.text or "").strip()
-        if not raw_year.isdigit():
+        if not (raw_year.isascii() and raw_year.isdigit()):
             await message.answer(
                 "⚠️ Invalid release year. Please enter a valid 4-digit numeric year (e.g. 2024):",
                 reply_markup=get_movie_cancel_keyboard(),

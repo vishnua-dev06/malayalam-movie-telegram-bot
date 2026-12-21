@@ -599,17 +599,26 @@ async def _handle_initial_action(
         )
 
 
-@router.message(F.text.func(_is_confirm_existing_action), StateFilter("*"))
+@router.message(
+    F.text.func(_is_confirm_existing_action),
+    StateFilter(None, PendingApprovalStates),
+)
 async def handle_confirm_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "✅ Confirm Existing Movie")
 
 
-@router.message(F.text.func(_is_review_movie_action), StateFilter("*"))
+@router.message(
+    F.text.func(_is_review_movie_action),
+    StateFilter(None, PendingApprovalStates),
+)
 async def handle_review_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Review Movie")
 
 
-@router.message(F.text.func(_is_add_movie_action), StateFilter("*"))
+@router.message(
+    F.text.func(_is_add_movie_action),
+    StateFilter(None, PendingApprovalStates),
+)
 async def handle_start_add_new_movie(message: Message, state: FSMContext) -> None:
     norm_txt = _normalize_btn_text(message.text)
     canonical = (
@@ -620,12 +629,18 @@ async def handle_start_add_new_movie(message: Message, state: FSMContext) -> Non
     await _handle_initial_action(message, state, canonical)
 
 
-@router.message(F.text.func(_is_select_existing_action), StateFilter("*"))
+@router.message(
+    F.text.func(_is_select_existing_action),
+    StateFilter(None, PendingApprovalStates),
+)
 async def handle_start_select_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Select Existing Movie")
 
 
-@router.message(F.text.func(_is_reject_upload_action), StateFilter("*"))
+@router.message(
+    F.text.func(_is_reject_upload_action),
+    StateFilter(None, PendingApprovalStates),
+)
 async def handle_start_reject_upload(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "❌ Reject Upload")
 
@@ -744,7 +759,7 @@ async def handle_enter_release_year(message: Message, state: FSMContext) -> None
             await _cancel_to_dashboard(message, state, admin)
             return
 
-        if not text.isdigit() or not is_valid_release_year(int(text)):
+        if not (text.isascii() and text.isdigit()) or not is_valid_release_year(int(text)):
             await message.answer(
                 "❌ Invalid release year. Please enter a valid 4-digit year between 1900 and 2100:",
                 reply_markup=get_approval_input_cancel_keyboard(),

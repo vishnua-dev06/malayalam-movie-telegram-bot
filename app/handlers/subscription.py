@@ -19,6 +19,7 @@ from app.core.constants import AdminPermission
 from app.core.guards import guard_admin
 from app.core.logging import get_logger
 from app.database.connection import get_session
+from app.database.models.settings import Setting
 from app.keyboards.subscription import (
     build_fsub_keyboard,
     build_fsub_prompt_text,
@@ -566,9 +567,7 @@ async def cmd_fsubstatus(message: Message) -> None:
         channels = await subscription_service.get_configured_channels(session)
         settings_rows = (
             await session.execute(
-                select(subscription_service.Setting).where(
-                    subscription_service.Setting.key.like("fsub_channel_%")
-                )
+                select(Setting).where(Setting.key.startswith("fsub_channel_"))
             )
         ).scalars().all()
         setting_values = {row.key: row.value or "" for row in settings_rows}
@@ -618,9 +617,7 @@ async def cmd_fsubqueue(message: Message) -> None:
         channels = await subscription_service.get_configured_channels(session)
         settings_rows = (
             await session.execute(
-                select(subscription_service.Setting).where(
-                    subscription_service.Setting.key.like("fsub_channel_%")
-                )
+                select(Setting).where(Setting.key.startswith("fsub_channel_"))
             )
         ).scalars().all()
         setting_values = {row.key: row.value or "" for row in settings_rows}

@@ -261,14 +261,17 @@ async def handle_pending_uploads_view(message: Message, state: FSMContext) -> No
             else:
                 status_block = "🆕 <b>NEW MOVIE</b>"
 
-            lines.append(
+            block = (
                 f"🎬 <code>{name}</code>\n"
                 f"   Detected: <b>{det_title}</b> ({det_year}) | Group files: {grp_count}\n"
                 f"   {status_block}"
             )
+            candidate_text = "\n\n".join([*lines, block])
+            if len(candidate_text) > 3900:
+                lines.append("<i>...more pending uploads truncated.</i>")
+                break
+            lines.append(block)
         text = "\n\n".join(lines)
-        if len(text) > 3950:
-            text = text[:3947] + "..."
 
     if pending_groups:
         group_labels: list[str] = []
@@ -433,12 +436,19 @@ async def show_audit_logs(message: Message, state: FSMContext, offset: int = 0) 
                     if item.target_telegram_id
                     else ""
                 )
-                details_safe = html.escape(item.details) if item.details else "N/A"
-                lines.append(
+                raw_details = item.details or "N/A"
+                if len(raw_details) > 400:
+                    raw_details = raw_details[:397] + "..."
+                details_safe = html.escape(raw_details)
+                entry = (
                     f"{icon} <b>[{time_str}]</b> <code>{html.escape(item.action)}</code>\n"
                     f"   Actor: <code>{item.actor_telegram_id}</code>{target_str}\n"
                     f"   Details: <i>{details_safe}</i>"
                 )
+                if len("\n\n".join([*lines, entry])) > 3950:
+                    lines.append("<i>...remaining entries truncated.</i>")
+                    break
+                lines.append(entry)
 
         text = "\n\n".join(lines)
         has_prev = offset > 0
@@ -672,8 +682,11 @@ async def handle_admin_toggle_execute(message: Message, state: FSMContext) -> No
             )
 
         await session.commit()
+        refreshed = await admin_service.get_admin(
+            session, target.telegram_id, include_inactive=True
+        )
         await message.answer(msg)
-        await show_admin_detail(message, state, target, admin)
+        await show_admin_detail(message, state, refreshed or target, admin)
 
 
 # --- Change Role State Handlers ---
@@ -734,8 +747,11 @@ async def handle_admin_role_execute(message: Message, state: FSMContext) -> None
             new_role=new_role,
         )
         await session.commit()
+        refreshed = await admin_service.get_admin(
+            session, target.telegram_id, include_inactive=True
+        )
         await message.answer(msg)
-        await show_admin_detail(message, state, target, admin)
+        await show_admin_detail(message, state, refreshed or target, admin)
 
 
 # --- Audit Logs & Settings Navigation Handlers ---

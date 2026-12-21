@@ -161,7 +161,7 @@ async def cmd_clone_status(message: Message) -> None:
                 select(func.count())
                 .select_from(User)
                 .where(
-                    User.is_blocked.is_(False),
+                    User.is_blocked.is_not(True),
                     User.last_active_at >= clone_started,
                 )
             )
