@@ -30,6 +30,11 @@ def timing_enabled() -> bool:
     return _enabled
 
 
+def set_timing_enabled(enabled: bool) -> None:
+    global _enabled
+    _enabled = bool(enabled)
+
+
 def record_telegram_time(seconds: float) -> None:
     timings = _current_timings.get()
     if timings is not None:

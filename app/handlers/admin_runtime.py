@@ -232,12 +232,17 @@ async def cmd_logchannel(message: Message, command: CommandObject) -> None:
 
 @router.message(Command("setcaption"))
 async def cmd_setcaption(message: Message, command: CommandObject) -> None:
-    """Set or disable the caption appended to each delivered movie file."""
+    """Set or disable the caption appended to or templating each delivered movie file."""
     if message.from_user is None:
         return
     value = (command.args or "").strip() if command else ""
     if not value:
-        await message.answer("Usage: <code>/setcaption your caption</code> or <code>/setcaption off</code>")
+        await message.answer(
+            "Usage:\n"
+            "<code>/setcaption {file_name}\n\nJOIN OUR CHANNEL</code>\n"
+            "<code>/setcaption JOIN NOW : @CHANNEL</code>\n"
+            "<code>/setcaption off</code>"
+        )
         return
     if value.lower() == "off":
         value = ""
@@ -252,12 +257,21 @@ async def cmd_setcaption(message: Message, command: CommandObject) -> None:
             return
         await save_runtime_setting(
             session, key=DELIVERY_CAPTION_KEY, value=value,
-            description="Caption appended to delivered movie files",
+            description="Caption appended to or templating delivered movie files",
             updated_by=admin.telegram_id,
         )
     set_delivery_caption_override(value)
     enqueue_admin_log(message.bot, "📝 File delivery caption updated by an admin.")
-    await message.answer("✅ File delivery caption updated." if value else "✅ File delivery caption disabled.")
+    if not value:
+        await message.answer("✅ File delivery caption disabled.")
+    elif "{file_name}" in value:
+        preview = value.replace("{file_name}", "Example.Movie.2026.1080p.mkv")
+        await message.answer(
+            "✅ File delivery caption template updated.\n\n"
+            f"<b>Preview:</b>\n<pre>{html.escape(preview)}</pre>"
+        )
+    else:
+        await message.answer("✅ File delivery caption updated.")
 
 
 @router.message(Command("endcaption"))

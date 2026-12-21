@@ -1,0 +1,20 @@
+[Unit]
+Description=Malayalam Movie Telegram Bot (MongoDB)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/malayalam-movie-telegram-bot
+EnvironmentFile=/opt/malayalam-movie-telegram-bot/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=HEALTH_HOST=127.0.0.1
+ExecStart=/opt/malayalam-movie-telegram-bot/.venv/bin/python bot.py
+Restart=always
+RestartSec=10
+TimeoutStopSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,59 @@
+# Production VPS deployment for MongoDB (Atlas or optional self-hosted MongoDB).
+#
+# MongoDB Atlas / external MongoDB (reads DATABASE_URI and DATABASE_NAME from .env):
+#   docker compose -f docker-compose.vps.yml up -d --build
+#
+# Optional self-hosted MongoDB on the same VPS (set DATABASE_URI=mongodb://mongo:27017 in .env):
+#   docker compose -f docker-compose.vps.yml --profile local-mongo up -d --build
+
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: malayalam-movie-telegram-bot:vps
+    container_name: malayalam-movie-bot
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    env_file:
+      - .env
+    environment:
+      # Bind inside the container so loopback port mapping and container HEALTHCHECK both work.
+      HEALTH_HOST: "0.0.0.0"
+    ports:
+      # Expose health endpoint on host loopback only (never publicly).
+      - "127.0.0.1:${PORT:-8000}:${PORT:-8000}"
+    volumes:
+      - ./data/backups:/app/data/backups
+    command: python bot.py
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+  mongo:
+    profiles: ["local-mongo"]
+    image: mongo:8
+    container_name: malayalam-movie-mongo
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  mongo_data:

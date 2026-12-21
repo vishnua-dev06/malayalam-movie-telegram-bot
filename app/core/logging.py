@@ -18,7 +18,7 @@ class SensitiveDataFilter(logging.Filter):
         except Exception:
             return True
         if any(marker in message for marker in _SENSITIVE_MARKERS):
-            record.msg = f"{record.msg.split(':')[0].strip()} [details redacted]"
+            record.msg = f"{str(record.msg).split(':')[0].strip()} [details redacted]"
             record.args = None
         return True
 

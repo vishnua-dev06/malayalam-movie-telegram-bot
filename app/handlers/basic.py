@@ -75,7 +75,7 @@ async def cmd_ping(message: Message) -> None:
     sent = await message.answer("Pinging…")
     telegram_send_ms = (time.perf_counter() - send_started) * 1000
     is_clone = bool(getattr(getattr(message, "bot", None), "_public_clone", False))
-    role = "public clone" if is_clone else "controller"
+    role = "public clone" if is_clone else get_settings().BOT_ROLE
     report = (
         "🏓 <b>Pong</b>\n"
         f"Telegram send round trip (bot server): <b>{telegram_send_ms:.1f} ms</b>\n"

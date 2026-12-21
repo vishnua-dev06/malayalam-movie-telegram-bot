@@ -5,6 +5,12 @@ services:
     restart: unless-stopped
     volumes:
       - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   bot:
     build:
@@ -12,16 +18,26 @@ services:
       dockerfile: Dockerfile
     container_name: malayalam-movie-bot
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
     env_file:
       - .env
     environment:
       DATABASE_URI: mongodb://mongo:27017
       DATABASE_NAME: malayalam_movies
+      # Separate clone-supervisor service runs below; disable the embedded one.
+      CLONE_SUPERVISOR_ENABLED: "false"
     command: python bot.py
     volumes:
       - ./data/backups:/app/data/backups
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   clone-supervisor:
     build:
@@ -29,14 +45,23 @@ services:
       dockerfile: Dockerfile
     container_name: malayalam-movie-clone-supervisor
     restart: unless-stopped
+    init: true
+    stop_grace_period: 30s
     env_file:
       - .env
     environment:
       DATABASE_URI: mongodb://mongo:27017
       DATABASE_NAME: malayalam_movies
+      HEALTH_CHECK_ENABLED: "false"
     command: python clone_supervisor.py
     depends_on:
-      - bot
+      bot:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   mongo_data:

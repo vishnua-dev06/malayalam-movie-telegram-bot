@@ -41,7 +41,7 @@ from app.services.runtime_settings_service import (
 )
 from app.services.startup_service import notify_admins_bot_restarted
 from app.services.telegram_session import RateLimitedAiohttpSession
-from app.services.request_timing import UpdateTimingMiddleware, timing_enabled
+from app.services.request_timing import UpdateTimingMiddleware, set_timing_enabled, timing_enabled
 from app.services.user_activity_worker import UserActivityWriter
 
 
@@ -118,6 +118,7 @@ async def main() -> int:
     from app.database.init_db import check_connection
     if not await check_connection():
         logger.critical("Cannot reach the database — aborting startup")
+        await close_engine()
         return 1
     if not await init_database(create_schema=not settings.is_production):
         logger.critical("Database initialization failed — aborting startup")
@@ -138,6 +139,7 @@ async def main() -> int:
     setattr(bot, "_public_clone", args.clone_id is not None)
     storage = MemoryStorage()
     dispatcher = Dispatcher(storage=storage)
+    set_timing_enabled(settings.BOT_TIMING_ENABLED or timing_enabled())
     if timing_enabled():
         dispatcher.update.outer_middleware(UpdateTimingMiddleware())
     setattr(bot, "_fsub_storage", storage)
@@ -259,25 +261,55 @@ async def main() -> int:
     tasks.append(log_task)
     shutdown_events.append(log_shutdown)
 
-    if not is_clone:
-        port = int(os.environ.get("PORT", "8000"))
-        try:
-            async def _handle_health(
-                reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-            ) -> None:
-                try:
-                    await asyncio.wait_for(reader.read(1024), timeout=2.0)
-                    writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK")
-                    await writer.drain()
-                except Exception:
-                    pass
-                finally:
-                    writer.close()
+    if not is_clone and settings.HEALTH_CHECK_ENABLED:
+        port = int(os.environ.get("PORT", str(settings.PORT)))
+        if port > 0:
+            try:
+                async def _handle_health(
+                    reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+                ) -> None:
+                    try:
+                        raw = await asyncio.wait_for(reader.read(1024), timeout=2.0)
+                        first_line = raw.split(b"\r\n", 1)[0].decode("latin-1", errors="ignore")
+                        parts = first_line.split()
+                        path = parts[1].split("?", 1)[0] if len(parts) >= 2 else "/"
+                        if path in {"/health", "/ready"}:
+                            try:
+                                db_ok = await asyncio.wait_for(check_connection(), timeout=2.0)
+                            except TimeoutError:
+                                db_ok = False
+                            if db_ok:
+                                status, body = b"200 OK", b"OK"
+                            else:
+                                status, body = b"503 Service Unavailable", b"DB_UNREACHABLE"
+                        else:
+                            status, body = b"200 OK", b"OK"
+                        writer.write(
+                            b"HTTP/1.1 " + status + b"\r\n"
+                            b"Content-Type: text/plain\r\n"
+                            b"Content-Length: " + str(len(body)).encode("ascii") + b"\r\n"
+                            b"Connection: close\r\n\r\n" + body
+                        )
+                        await writer.drain()
+                    except (ConnectionError, TimeoutError):
+                        pass
+                    except Exception:
+                        logger.debug("Health check response error", exc_info=True)
+                    finally:
+                        writer.close()
+                        try:
+                            await writer.wait_closed()
+                        except (ConnectionError, OSError):
+                            pass
 
-            health_server = await asyncio.start_server(_handle_health, "0.0.0.0", port)
-            logger.info("Health check server listening on port %s", port)
-        except OSError as exc:
-            logger.warning("Could not bind health check port %s: %s", port, exc)
+                health_server = await asyncio.start_server(
+                    _handle_health, settings.HEALTH_HOST, port
+                )
+                logger.info(
+                    "Health check server listening on %s:%s", settings.HEALTH_HOST, port
+                )
+            except OSError as exc:
+                logger.warning("Could not bind health check port %s: %s", port, exc)
 
     logger.info("Starting long polling")
     try:
@@ -286,8 +318,7 @@ async def main() -> int:
         logger.info("Polling interrupted — shutting down")
     except Exception as exc:
         logger.error("Polling failure: %s: %s", type(exc).__name__, exc)
-        if is_clone:
-            exit_code = 1
+        exit_code = 1
     finally:
         if lease_lost.is_set():
             exit_code = 75

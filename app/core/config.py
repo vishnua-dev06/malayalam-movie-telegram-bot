@@ -47,9 +47,13 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     ENVIRONMENT: str = "development"  # development | production
     BOT_ROLE: str = "single"  # single | controller (public clones use --clone-id)
-    # Keep clone supervision inside the single Koyeb Web service when enabled.
+    # Keep clone supervision inside the single Web service / VPS container when enabled.
     CLONE_SUPERVISOR_ENABLED: bool = True
     TIMEZONE: str = "Asia/Kolkata"
+    BOT_TIMING_ENABLED: bool = False
+    PORT: int = Field(default=8000, ge=0, le=65535)
+    HEALTH_HOST: str = "0.0.0.0"
+    HEALTH_CHECK_ENABLED: bool = True
 
     # --- Backups ---
     BACKUP_DIRECTORY: str = "data/backups"
@@ -99,6 +103,14 @@ class Settings(BaseSettings):
         value = value.lower()
         if value not in {"development", "production"}:
             raise ValueError("ENVIRONMENT must be 'development' or 'production'")
+        return value
+
+    @field_validator("HEALTH_HOST")
+    @classmethod
+    def validate_health_host(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("HEALTH_HOST must not be empty")
         return value
 
     @field_validator("BOT_ROLE")

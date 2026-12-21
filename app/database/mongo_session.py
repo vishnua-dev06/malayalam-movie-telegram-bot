@@ -90,10 +90,17 @@ def _filter(expression: Any) -> dict[str, Any]:
                 regex["$options"] = "i"
             return {key: regex}
         if op is operators.startswith_op:
-            return {key: {"$regex": f"^{right}"}}
-    # SQLAlchemy True_/False_ are singleton objects; str() is stable.
-    if str(expression).lower() == "true":
+            return {key: {"$regex": f"^{re.escape(str(right))}"}}
+    if isinstance(expression, True_):
         return {}
+    if isinstance(expression, False_):
+        return {"_id": {"$exists": False}}
+    # SQLAlchemy True_/False_ are singleton objects; str() is stable.
+    expr_str = str(expression).lower()
+    if expr_str == "true":
+        return {}
+    if expr_str == "false":
+        return {"_id": {"$exists": False}}
     raise NotImplementedError(f"Unsupported Mongo filter expression: {expression!r}")
 
 
@@ -383,21 +390,32 @@ class MongoSession:
         values = {}
         for key, expr in stmt._values.items():
             field = getattr(key, "key", None) or str(key).split(".")[-1]
-            raw = getattr(expr, "value", expr)
+            raw = _value(expr)
             if hasattr(expr, "left") and hasattr(expr, "right"):
                 field = _name(expr.left)
-                raw = getattr(expr.right, "value", expr.right)
+                raw = _value(expr.right)
                 if expr.operator is operators.add:
                     values[field] = {"$inc": raw}
                     continue
             values[field] = raw
-        sets, incs = {}, {}
+        sets, incs, unsets = {}, {}, {}
         for key, value in values.items():
-            if isinstance(value, dict) and "$inc" in value: incs[key] = value["$inc"]
-            else: sets[key] = value
-        update = {}
-        if sets: update["$set"] = sets
-        if incs: update["$inc"] = incs
+            if isinstance(value, dict) and "$inc" in value:
+                incs[key] = value["$inc"]
+            elif table == "broadcast_jobs" and key == "active_slot" and value is None:
+                # Sparse unique index requires active_slot to be absent when inactive.
+                unsets[key] = ""
+            else:
+                sets[key] = value
+        update: dict[str, Any] = {}
+        if sets:
+            update["$set"] = sets
+        if incs:
+            update["$inc"] = incs
+        if unsets:
+            update["$unset"] = unsets
+        if not update:
+            return _Result(rowcount=0)
         result = await get_database()[table].update_many(_merge_filters(stmt._where_criteria), update)
         return _Result(rowcount=result.modified_count)
 
@@ -449,10 +467,18 @@ class MongoSession:
         for (table, identity), (obj, original) in list(self._tracked.items()):
             current = _model_document(obj)
             changes = {key: value for key, value in current.items() if original.get(key) != value}
+            removed = {key: "" for key in original if key not in current}
+            update_doc: dict[str, Any] = {}
             if changes:
+                update_doc["$set"] = changes
+            if removed:
+                update_doc["$unset"] = removed
+            if update_doc:
                 pk = inspect(type(obj)).primary_key[0].key
-                await db[table].update_one({pk: identity}, {"$set": changes})
+                await db[table].update_one({pk: identity}, update_doc)
                 original.update(changes)
+                for key in removed:
+                    original.pop(key, None)
         for obj in self._deleted:
             mapper = inspect(type(obj))
             pk = mapper.primary_key[0].key

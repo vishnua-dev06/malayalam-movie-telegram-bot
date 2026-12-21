@@ -49,12 +49,18 @@ def build_media_delivery_caption(
     original_caption: str | None,
     custom_caption: str | None = None,
     max_length: int = TELEGRAM_CAPTION_LIMIT,
+    file_name: str | None = None,
 ) -> str | None:
     """Build a plain-text Telegram media caption combining original and custom captions.
 
     Rules:
+    - If ``custom_caption`` contains ``{file_name}``, treats it as a full caption
+      template (e.g. ``{file_name}\\n\\nJOIN OUR CHANNEL``), substituting
+      ``file_name`` (falling back to ``original_caption`` when unavailable) and
+      truncating the substituted file name cleanly if needed to preserve the rest
+      of the template within ``max_length``.
     - Preserves original special characters (&, <, >) without HTML escaping.
-    - If both original and custom captions are present, formats as:
+    - Otherwise, if both original and custom captions are present, formats as:
       ``<Original Caption>\\n\\n<Custom Caption>``
     - Avoids duplicating custom_caption if original already ends with it.
     - Respects Telegram's ``max_length`` (1024), truncating original text cleanly
@@ -68,6 +74,25 @@ def build_media_delivery_caption(
         if custom_caption is None
         else custom_caption.strip()
     )
+
+    if "{file_name}" in custom:
+        resolved_name = (file_name or "").strip() or orig
+        if not resolved_name:
+            rendered = custom.replace("{file_name}", "").strip()
+            return (rendered[:max_length] if len(rendered) > max_length else rendered) or None
+        rendered = custom.replace("{file_name}", resolved_name).strip()
+        if len(rendered) <= max_length:
+            return rendered
+        occurrences = custom.count("{file_name}")
+        static_length = len(custom) - occurrences * len("{file_name}")
+        if static_length >= max_length:
+            return custom.replace("{file_name}", "").strip()[:max_length] or None
+        per_slot = (max_length - static_length) // occurrences
+        if per_slot <= 3:
+            truncated_name = resolved_name[: max(0, per_slot)]
+        else:
+            truncated_name = resolved_name[: per_slot - 3].rstrip() + "..."
+        return custom.replace("{file_name}", truncated_name).strip()[:max_length] or None
 
     if not orig and not custom:
         return None
@@ -126,7 +151,10 @@ async def send_movie_media(
     media_type = (media_info.get("media_type") or "video").lower()
     storage_message_id = media_info.get("storage_message_id")
     storage_channel_id = media_info.get("storage_channel_id")
-    final_caption = build_media_delivery_caption(caption)
+    final_caption = build_media_delivery_caption(
+        caption,
+        file_name=media_info.get("file_name") or caption,
+    )
 
     try:
         if media_type == "document":
@@ -199,7 +227,7 @@ async def send_media_item(
     file_id = item.telegram_file_id
     base_caption = caption if caption is not None else item.caption
     send_caption = (
-        build_media_delivery_caption(base_caption)
+        build_media_delivery_caption(base_caption, file_name=item.file_name)
         if apply_custom_caption
         else base_caption
     )
