@@ -22,6 +22,7 @@ from app.keyboards.movie_list import get_movie_list_keyboard
 from app.keyboards.navigation import (
     BTN_GO_BACK,
     BTN_HOW_TO_DOWNLOAD,
+    BTN_MAIN_MENU,
     BTN_MALAYALAM_DUBBED,
     BTN_MALAYALAM_LATEST,
     BTN_MOVIE_REQUEST,
@@ -138,22 +139,20 @@ async def test_main_menu_start_and_routing():
 
 
 def test_year_keyboard_standalone_back_rows():
-    """Year keyboard has standalone ⬅️ Go Back on row 0 and row -1, and 3 columns of years."""
+    """Year keyboard has [⬅️ Go Back, 🏠 Main Menu] on row 0 and row -1, and 3 columns of years."""
     years = [2024, 2023, 2022, 2021, 2020]
     kb = get_year_keyboard(years, category_slug="malayalam-movies", page=1, page_size=12)
     assert isinstance(kb, ReplyKeyboardMarkup)
 
-    # First row is standalone Go Back
-    assert len(kb.keyboard[0]) == 1
-    assert kb.keyboard[0][0].text == BTN_GO_BACK
+    # First row has Go Back and Home (Main Menu)
+    assert [b.text for b in kb.keyboard[0]] == [BTN_GO_BACK, BTN_MAIN_MENU]
 
     # Middle rows are 3 columns max
     for row in kb.keyboard[1:-1]:
         assert len(row) <= 3
 
-    # Last row is standalone Go Back
-    assert len(kb.keyboard[-1]) == 1
-    assert kb.keyboard[-1][0].text == BTN_GO_BACK
+    # Last row has Go Back and Home (Main Menu)
+    assert [b.text for b in kb.keyboard[-1]] == [BTN_GO_BACK, BTN_MAIN_MENU]
 
 
 @pytest.mark.asyncio
@@ -186,7 +185,7 @@ async def test_year_back_returns_to_main_menu():
 
 
 def test_movie_list_keyboard_standalone_back_rows():
-    """Movie list keyboard has standalone ⬅️ Go Back on row 0 and row -1, and 2 columns of movies."""
+    """Movie list keyboard has [⬅️ Go Back, 🏠 Main Menu] on row 0 and row -1, and 2 columns of movies."""
     movies = [
         Movie(id=1, title="Movie A", release_year=2024, is_active=True),
         Movie(id=2, title="Movie B", release_year=2024, is_active=True),
@@ -195,16 +194,61 @@ def test_movie_list_keyboard_standalone_back_rows():
     kb = get_movie_list_keyboard(pag, category_slug="malayalam-movies", year=2024, movies_per_row=2)
 
     assert isinstance(kb, ReplyKeyboardMarkup)
-    assert len(kb.keyboard[0]) == 1
-    assert kb.keyboard[0][0].text == BTN_GO_BACK
+    assert [b.text for b in kb.keyboard[0]] == [BTN_GO_BACK, BTN_MAIN_MENU]
 
     # Movie row has 2 columns
     assert len(kb.keyboard[1]) == 2
     assert "🎬 Movie A (2024)" in kb.keyboard[1][0].text
 
-    # Last row is standalone Go Back
-    assert len(kb.keyboard[-1]) == 1
-    assert kb.keyboard[-1][0].text == BTN_GO_BACK
+    # Last row has Go Back and Home (Main Menu)
+    assert [b.text for b in kb.keyboard[-1]] == [BTN_GO_BACK, BTN_MAIN_MENU]
+
+
+@pytest.mark.asyncio
+async def test_home_button_navigates_directly_to_main_menu_from_anywhere():
+    """Tapping 🏠 Main Menu jumps straight to Main Menu from movies, years, guide, and request steps."""
+    from app.keyboards.movie_request import (
+        get_request_cancel_keyboard,
+        get_request_details_keyboard,
+        get_request_language_keyboard,
+        get_request_year_keyboard,
+    )
+    from app.keyboards.navigation import get_back_keyboard, get_go_back_keyboard
+
+    for kb in (
+        get_go_back_keyboard(),
+        get_back_keyboard(),
+        get_request_cancel_keyboard(),
+        get_request_year_keyboard(),
+        get_request_language_keyboard(),
+        get_request_details_keyboard(),
+    ):
+        assert BTN_MAIN_MENU in [b.text for row in kb.keyboard for b in row]
+
+    dp, root, bot, sent = _setup_dp()
+    try:
+        with patch("app.handlers.menu.admin_service.is_admin", AsyncMock(return_value=False)):
+            for idx, (state_obj, data) in enumerate(
+                [
+                    (CatalogueStates.BROWSING_MOVIES, {"category_id": 1, "year": 2024}),
+                    (CatalogueStates.BROWSING_YEAR, {"category_id": 1}),
+                    (CatalogueStates.HOW_TO_DOWNLOAD, {}),
+                    (MovieRequestStates.waiting_for_language, {"req_title": "Test"}),
+                ],
+                start=1,
+            ):
+                uid = 3000 + idx
+                ctx = dp.fsm.get_context(bot=bot, chat_id=uid, user_id=uid)
+                await ctx.set_state(state_obj)
+                await ctx.update_data(**data)
+
+                await dp.feed_update(bot, _make_msg(uid, BTN_MAIN_MENU, idx))
+
+                assert await ctx.get_state() == CatalogueStates.MAIN_MENU.state
+                btn_texts = [b.text for r in sent[-1]["reply_markup"].keyboard for b in r]
+                assert BTN_MALAYALAM_LATEST in btn_texts
+    finally:
+        _detach_routers(root)
 
 
 @pytest.mark.asyncio

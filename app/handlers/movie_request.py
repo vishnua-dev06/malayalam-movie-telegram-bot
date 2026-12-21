@@ -27,7 +27,7 @@ from app.keyboards.movie_request import (
     get_request_language_keyboard,
     get_request_year_keyboard,
 )
-from app.keyboards.navigation import BTN_MOVIE_REQUESTS_ADMIN
+from app.keyboards.navigation import BTN_MAIN_MENU, BTN_MOVIE_REQUESTS_ADMIN
 from app.services import movie_request_service
 from app.states.movie_request import AdminMovieRequestStates, MovieRequestStates
 from app.utils.validators import is_valid_release_year
@@ -54,12 +54,15 @@ async def start_movie_request(message: Message, state: FSMContext) -> None:
     )
 
 
-@router.message(StateFilter(MovieRequestStates), F.text == BTN_REQ_CANCEL)
+@router.message(StateFilter(MovieRequestStates), F.text.in_({BTN_REQ_CANCEL, BTN_MAIN_MENU}))
 async def handle_request_cancel(message: Message, state: FSMContext) -> None:
-    """Cancel Movie Request at any step and return to Main Menu."""
+    """Cancel Movie Request or jump straight to Main Menu from any step."""
     from app.handlers.menu import return_to_main_menu
 
-    await return_to_main_menu(message, state, text="❌ Movie request cancelled.")
+    if (message.text or "").strip() == BTN_MAIN_MENU:
+        await return_to_main_menu(message, state)
+    else:
+        await return_to_main_menu(message, state, text="❌ Movie request cancelled.")
 
 
 @router.message(MovieRequestStates.waiting_for_title)

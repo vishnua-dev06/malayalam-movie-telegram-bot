@@ -14,7 +14,7 @@ from aiogram.types import Chat, Message, ReplyKeyboardMarkup, Update, User
 from app.database.models import Category, MediaItem, Movie
 from app.handlers import setup_routers
 from app.keyboards.movie_list import get_movie_list_keyboard
-from app.keyboards.navigation import BTN_GO_BACK
+from app.keyboards.navigation import BTN_GO_BACK, BTN_MAIN_MENU
 from app.services.catalogue_service import PaginationResult
 from app.states.catalogue import CatalogueStates
 from tests.test_stage3_admin_approval import _detach_routers
@@ -267,8 +267,9 @@ async def test_17_18_21_22_23_24_25_movie_list_ui_repeated_and_navigation():
     assert "🎬 Premalu (2024)" in btn_texts
     assert "🎬 Manjummel Boys (2024)" in btn_texts
     assert BTN_GO_BACK in btn_texts
-    assert kb.keyboard[0][0].text == BTN_GO_BACK
-    assert kb.keyboard[-1][0].text == BTN_GO_BACK
+    assert BTN_MAIN_MENU in btn_texts
+    assert [b.text for b in kb.keyboard[0]] == [BTN_GO_BACK, BTN_MAIN_MENU]
+    assert [b.text for b in kb.keyboard[-1]] == [BTN_GO_BACK, BTN_MAIN_MENU]
     assert all("MB" not in t and "GB" not in t and "720p" not in t and "1080p" not in t for t in btn_texts)
 
 

@@ -245,7 +245,7 @@ async def handle_how_to_download_back(message: Message, state: FSMContext) -> No
 @router.message(StateFilter(CatalogueStates.HOW_TO_DOWNLOAD), F.text)
 async def handle_how_to_download_invalid(message: Message, state: FSMContext) -> None:
     await message.answer(
-        "Tap <b>⬅️ Go Back</b> to return to the Main Menu.",
+        "Tap <b>⬅️ Go Back</b> or <b>🏠 Main Menu</b> to return to the Main Menu.",
         reply_markup=get_go_back_keyboard(),
     )
 

@@ -69,7 +69,7 @@ async def show_years(
         await state.update_data(error_nav.to_dict())
         await state.set_state(CatalogueStates.BROWSING_YEAR)
         await message.answer(
-            "⚠️ Unable to load release years right now. Tap ⬅️ Go Back to return.",
+            "⚠️ Unable to load release years right now. Tap ⬅️ Go Back or 🏠 Main Menu to return.",
             reply_markup=get_year_keyboard([], nav.category_slug or "", page=1),
         )
         return
@@ -167,7 +167,7 @@ async def handle_year_selection(message: Message, state: FSMContext) -> None:
             selected_year = yr_val
 
     if selected_year is None:
-        await message.answer("⚠️ Please select a valid year from the buttons below, or tap ⬅️ Go Back.")
+        await message.answer("⚠️ Please select a valid year from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
         await show_years(message, state, page=nav.page)
         return
 

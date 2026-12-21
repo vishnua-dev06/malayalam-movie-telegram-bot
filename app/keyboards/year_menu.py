@@ -1,4 +1,4 @@
-"""Year menu keyboard — Reply Keyboard with standalone Go Back rows at top and bottom."""
+"""Year menu keyboard — Reply Keyboard with Go Back & Home rows at top and bottom."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
 
 from app.keyboards.navigation import (
     BTN_GO_BACK,
+    BTN_MAIN_MENU,
     BTN_NEXT_PAGE,
     BTN_PREV_PAGE,
 )
@@ -32,10 +33,10 @@ def get_year_keyboard(
     """Create ReplyKeyboardMarkup for year selection.
 
     Layout:
-    - First row: [⬅️ Go Back] (standalone)
+    - First row: [⬅️ Go Back] [🏠 Main Menu]
     - Middle rows: Years in 3-column rows
     - Pagination row (if >1 page): [⬅️ Previous Page] / [➡️ Next Page]
-    - Final row: [⬅️ Go Back] (standalone)
+    - Final row: [⬅️ Go Back] [🏠 Main Menu]
     """
     total_pages = max(1, (len(years) + page_size - 1) // page_size)
     page = max(1, min(page, total_pages))
@@ -44,7 +45,8 @@ def get_year_keyboard(
     end = start + page_size
     page_years = years[start:end]
 
-    keyboard: list[list[KeyboardButton]] = [[KeyboardButton(text=BTN_GO_BACK)]]
+    nav_row = [KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)]
+    keyboard: list[list[KeyboardButton]] = [list(nav_row)]
 
     row: list[KeyboardButton] = []
     for i, year in enumerate(page_years):
@@ -62,7 +64,7 @@ def get_year_keyboard(
         if pagination_row:
             keyboard.append(pagination_row)
 
-    keyboard.append([KeyboardButton(text=BTN_GO_BACK)])
+    keyboard.append(list(nav_row))
 
     return ReplyKeyboardMarkup(
         keyboard=keyboard,

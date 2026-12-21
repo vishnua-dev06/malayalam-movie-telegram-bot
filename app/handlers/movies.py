@@ -124,7 +124,7 @@ async def show_movies(
             exc_info=True,
         )
         await message.answer(
-            "⚠️ Unable to load movies right now. Tap ⬅️ Go Back to return to years.",
+            "⚠️ Unable to load movies right now. Tap ⬅️ Go Back or 🏠 Main Menu to return.",
         )
         return
 
@@ -359,7 +359,7 @@ async def handle_movie_selection(message: Message, state: FSMContext) -> None:
 
     movie_id = nav.displayed_movies.get(text)
     if movie_id is None:
-        await message.answer("⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back.")
+        await message.answer("⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
         await show_movies(message, state, page=nav.page)
         return
 

@@ -37,9 +37,9 @@ BTN_ADMIN_PANEL = "🔐 Admin Panel"
 
 
 def get_go_back_keyboard() -> ReplyKeyboardMarkup:
-    """Create a standalone Go Back ReplyKeyboardMarkup."""
+    """Create a Go Back and Main Menu (Home) ReplyKeyboardMarkup."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=BTN_GO_BACK)]],
+        keyboard=[[KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)]],
         resize_keyboard=True,
         is_persistent=True,
         one_time_keyboard=False,
@@ -47,9 +47,9 @@ def get_go_back_keyboard() -> ReplyKeyboardMarkup:
 
 
 def get_back_keyboard() -> ReplyKeyboardMarkup:
-    """Create a standardized Back ReplyKeyboardMarkup."""
+    """Create a standardized Back and Main Menu (Home) ReplyKeyboardMarkup."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=BTN_BACK)]],
+        keyboard=[[KeyboardButton(text=BTN_BACK), KeyboardButton(text=BTN_MAIN_MENU)]],
         resize_keyboard=True,
         one_time_keyboard=False,
     )
@@ -65,9 +65,12 @@ def get_cancel_keyboard() -> ReplyKeyboardMarkup:
 
 
 def get_back_cancel_keyboard() -> ReplyKeyboardMarkup:
-    """Create a standardized Back and Cancel ReplyKeyboardMarkup."""
+    """Create a standardized Back, Cancel, and Main Menu (Home) ReplyKeyboardMarkup."""
     return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=BTN_BACK), KeyboardButton(text=BTN_CANCEL)]],
+        keyboard=[
+            [KeyboardButton(text=BTN_BACK), KeyboardButton(text=BTN_CANCEL)],
+            [KeyboardButton(text=BTN_MAIN_MENU)],
+        ],
         resize_keyboard=True,
         one_time_keyboard=False,
     )
