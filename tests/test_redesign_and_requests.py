@@ -252,6 +252,41 @@ async def test_home_button_navigates_directly_to_main_menu_from_anywhere():
 
 
 @pytest.mark.asyncio
+async def test_switching_between_latest_and_dubbed_from_any_catalogue_state():
+    """Tapping Latest/Dubbed menu buttons works even while browsing years or movies."""
+    dp, root, bot, sent = _setup_dp()
+    try:
+        cat_dubbed = Category(id=2, name="Malayalam Dubbed Movies", slug="malayalam-dubbed", is_active=True)
+        cat_latest = Category(id=1, name="Malayalam Movies", slug="malayalam-movies", is_active=True)
+
+        async def _fake_cat(_session, slug: str):
+            return cat_dubbed if slug == "malayalam-dubbed" else cat_latest
+
+        with (
+            patch("app.handlers.menu.get_session", side_effect=lambda: _DummySessionCtx()),
+            patch("app.handlers.years.get_session", side_effect=lambda: _DummySessionCtx()),
+            patch("app.handlers.menu.catalogue_service.get_category_by_slug", side_effect=_fake_cat),
+            patch("app.handlers.years.get_available_years", AsyncMock(return_value=[2026])),
+        ):
+            uid = 3100
+            ctx = dp.fsm.get_context(bot=bot, chat_id=uid, user_id=uid)
+            await ctx.set_state(CatalogueStates.BROWSING_MOVIES)
+            await ctx.update_data(category_id=1, category_slug="malayalam-movies", year=2026)
+
+            await dp.feed_update(bot, _make_msg(uid, BTN_MALAYALAM_DUBBED, 1))
+            assert await ctx.get_state() == CatalogueStates.BROWSING_YEAR.state
+            assert (await ctx.get_data())["category_slug"] == "malayalam-dubbed"
+            assert "Malayalam Dubbed Movies" in sent[-1]["text"]
+
+            await dp.feed_update(bot, _make_msg(uid, BTN_MALAYALAM_LATEST, 2))
+            assert await ctx.get_state() == CatalogueStates.BROWSING_YEAR.state
+            assert (await ctx.get_data())["category_slug"] == "malayalam-movies"
+            assert "Malayalam Movies" in sent[-1]["text"]
+    finally:
+        _detach_routers(root)
+
+
+@pytest.mark.asyncio
 async def test_movie_back_returns_to_years():
     """Tapping ⬅️ Go Back from Movie List returns to Year Selection."""
     dp, root, bot, sent = _setup_dp()

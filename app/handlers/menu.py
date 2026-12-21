@@ -183,7 +183,13 @@ async def _open_category_years(
 
 @router.message(
     F.text == BTN_MALAYALAM_LATEST,
-    StateFilter(None, CatalogueStates.MAIN_MENU, CatalogueStates.HOW_TO_DOWNLOAD),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+    ),
 )
 async def menu_malayalam_latest(message: Message, state: FSMContext) -> None:
     await _open_category_years(
@@ -196,7 +202,13 @@ async def menu_malayalam_latest(message: Message, state: FSMContext) -> None:
 
 @router.message(
     F.text == BTN_MALAYALAM_DUBBED,
-    StateFilter(None, CatalogueStates.MAIN_MENU, CatalogueStates.HOW_TO_DOWNLOAD),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+    ),
 )
 async def menu_malayalam_dubbed(message: Message, state: FSMContext) -> None:
     await _open_category_years(
@@ -209,7 +221,13 @@ async def menu_malayalam_dubbed(message: Message, state: FSMContext) -> None:
 
 @router.message(
     F.text == BTN_MOVIE_REQUEST,
-    StateFilter(None, CatalogueStates.MAIN_MENU, CatalogueStates.HOW_TO_DOWNLOAD),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+    ),
 )
 async def menu_movie_request(message: Message, state: FSMContext) -> None:
     from app.handlers.movie_request import start_movie_request
@@ -219,7 +237,13 @@ async def menu_movie_request(message: Message, state: FSMContext) -> None:
 
 @router.message(
     F.text == BTN_HOW_TO_DOWNLOAD,
-    StateFilter(None, CatalogueStates.MAIN_MENU),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+    ),
 )
 async def menu_how_to_download(message: Message, state: FSMContext) -> None:
     await state.set_state(CatalogueStates.HOW_TO_DOWNLOAD)
@@ -354,16 +378,21 @@ async def handle_start_inline_action(callback: CallbackQuery, state: FSMContext)
     if not await _verify_callback_fsub(callback, message, state, action_text=action_text):
         return
 
+    user_message = (
+        message.model_copy(update={"from_user": callback.from_user})
+        if hasattr(message, "model_copy")
+        else message
+    )
     if action == CB_START_LATEST:
         await _open_category_years(
-            message,
+            user_message,
             state,
             slug="malayalam-movies",
             fallback_name="Malayalam Latest Movies",
         )
     elif action == CB_START_DUBBED:
         await _open_category_years(
-            message,
+            user_message,
             state,
             slug="malayalam-dubbed",
             fallback_name="Malayalam Dubbed Movies",
@@ -371,4 +400,4 @@ async def handle_start_inline_action(callback: CallbackQuery, state: FSMContext)
     elif action == CB_START_REQUEST:
         from app.handlers.movie_request import start_movie_request
 
-        await start_movie_request(message, state)
+        await start_movie_request(user_message, state)

@@ -196,10 +196,20 @@ async def _resume_user_request(bot, telegram_id: int, original_request: dict[str
             await fsm.set_state(saved_state)
             await fsm.set_data(saved_data)
             from app.states.movie_request import MovieRequestStates
+            from app.keyboards.movie_request import BTN_REQ_CANCEL
             from app.handlers.movie_request import (
+                handle_request_cancel,
                 handle_request_title, handle_request_year, handle_request_language,
                 handle_request_details_and_submit,
             )
+            if saved_state in {
+                MovieRequestStates.waiting_for_title.state,
+                MovieRequestStates.waiting_for_year.state,
+                MovieRequestStates.waiting_for_language.state,
+                MovieRequestStates.waiting_for_details.state,
+            } and text in {BTN_REQ_CANCEL, BTN_MAIN_MENU}:
+                await handle_request_cancel(fake, fsm)
+                return
             if saved_state == MovieRequestStates.waiting_for_title.state:
                 await handle_request_title(fake, fsm)
                 return
