@@ -15,7 +15,7 @@ from aiogram.fsm.storage.base import StorageKey
 from aiogram.types import Chat, Document, Message, PhotoSize, ReplyKeyboardMarkup, Update, User, Video
 
 from app.core.constants import AdminRole, MAX_FILES_PER_MOVIE
-from app.handlers import setup_routers
+from app.handlers import admin_movie, setup_routers
 from app.services import movie_admin_service
 from app.services.mongo_fsm_storage import MongoFSMStorage
 from app.states.movie import MovieAddStates
@@ -76,7 +76,8 @@ def _msg_update(update_id: int, **kwargs: Any) -> Update:
 
 
 @pytest.fixture
-async def upload_env(mongomock_db):
+async def upload_env(mongomock_db, monkeypatch):
+    monkeypatch.setattr(admin_movie, "SUMMARY_DEBOUNCE_SECONDS", 0.05)
     now = datetime.now(UTC)
     await mongomock_db.admins.insert_one(
         {
@@ -132,6 +133,13 @@ async def upload_env(mongomock_db):
     try:
         yield mongomock_db, feed, state_and_data, enter_upload, dp, bot
     finally:
+        for task in list(admin_movie._summary_tasks.values()):
+            if not task.done():
+                task.cancel()
+        if admin_movie._summary_tasks:
+            await asyncio.gather(*admin_movie._summary_tasks.values(), return_exceptions=True)
+        admin_movie._summary_tasks.clear()
+        admin_movie._pending_batches.clear()
         _detach_all(root)
 
 
@@ -176,13 +184,17 @@ async def test_full_upload_with_video_document_photos_and_done_saves(upload_env)
         )
     )
     await feed(photo=[PhotoSize(file_id="poster_1", file_unique_id="up1", width=100, height=100)])
-    replies = await feed(photo=[PhotoSize(file_id="poster_2", file_unique_id="up2", width=200, height=200)])
+    await feed(photo=[PhotoSize(file_id="poster_2", file_unique_id="up2", width=200, height=200)])
+    await asyncio.sleep(0.12)
 
     _, data = await state_and_data()
     assert len(data["media_files"]) == 2
     assert data["poster_file_id"] == "poster_2"
-    assert "Files Uploaded: 2" in (replies[-1]["text"] or "")
-    assert "Poster:</b> Yes" in (replies[-1]["text"] or "")
+    sent_log = upload_env[5].session._sent
+    assert len(sent_log) == 1
+    summary_text = sent_log[-1]["text"] or ""
+    assert "Total Files:</b> 2" in summary_text
+    assert "Poster:</b> Yes" in summary_text
 
     # Image sent as document rejected
     replies = await feed(
@@ -294,11 +306,13 @@ async def test_file_limit_enforced(upload_env) -> None:
                 file_name=f"P{i}.mkv",
             )
         )
-    replies = await feed(
+    await feed(
         video=Video(file_id="vf_over", file_unique_id="uv_over", width=640, height=360, duration=10, file_name="Over.mkv")
     )
+    await asyncio.sleep(0.12)
+    sent_log = upload_env[5].session._sent
     assert len((await state_and_data())[1]["media_files"]) == MAX_FILES_PER_MOVIE
-    assert "maximum limit" in (replies[-1]["text"] or "").lower()
+    assert "over limit" in (sent_log[-1]["text"] or "").lower()
 
 
 @pytest.mark.asyncio

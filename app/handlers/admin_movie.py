@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import dataclass, field
 import html
+import uuid
 import weakref
 from typing import Any
 
@@ -155,6 +157,166 @@ async def _prompt_title_step(message: Message, state: FSMContext) -> None:
     )
 
 
+SUMMARY_DEBOUNCE_SECONDS = 3.0
+TELEGRAM_MESSAGE_LIMIT = 4096
+
+
+@dataclass
+class _UploadBatch:
+    session_token: str
+    added_labels: list[str] = field(default_factory=list)
+    poster_updated: bool = False
+    skipped_duplicates: int = 0
+    over_limit_count: int = 0
+    storage_failures: int = 0
+
+
+_summary_tasks: dict[tuple[int, int], asyncio.Task[None]] = {}
+_pending_batches: dict[tuple[int, int], _UploadBatch] = {}
+
+
+def _user_key(message: Message) -> tuple[int, int]:
+    chat_id = message.chat.id if getattr(message, "chat", None) else 0
+    user_id = message.from_user.id if getattr(message, "from_user", None) else 0
+    return (chat_id, user_id)
+
+
+def cancel_pending_upload_summary(message: Message) -> None:
+    """Cancel any pending debounced upload summary for this (chat_id, user_id)."""
+    key = _user_key(message)
+    task = _summary_tasks.pop(key, None)
+    if task is not None and not task.done():
+        task.cancel()
+    _pending_batches.pop(key, None)
+
+
+def _cancel_timer_only(key: tuple[int, int]) -> None:
+    task = _summary_tasks.pop(key, None)
+    if task is not None and not task.done():
+        task.cancel()
+
+
+def _get_or_create_batch(key: tuple[int, int], session_token: str) -> _UploadBatch:
+    batch = _pending_batches.get(key)
+    if batch is None or batch.session_token != session_token:
+        batch = _UploadBatch(session_token=session_token)
+        _pending_batches[key] = batch
+    return batch
+
+
+def _format_upload_summary(
+    batch: _UploadBatch,
+    total_files: int,
+    has_poster: bool,
+    max_length: int = TELEGRAM_MESSAGE_LIMIT - 16,
+) -> str:
+    """Render an HTML-escaped upload summary guaranteed shorter than max_length."""
+    header = "📦 <b>Upload Summary</b>"
+    stats_lines = [f"<b>📁 Total Files:</b> {total_files}"]
+    poster_str = "Yes (updated)" if batch.poster_updated else ("Yes" if has_poster else "No")
+    stats_lines.append(f"<b>🖼️ Poster:</b> {poster_str}")
+    if batch.skipped_duplicates:
+        stats_lines.append(f"<b>⏭️ Duplicates skipped:</b> {batch.skipped_duplicates}")
+    if batch.over_limit_count:
+        stats_lines.append(
+            f"<b>⚠️ Over limit (max {MAX_FILES_PER_MOVIE}):</b> {batch.over_limit_count} skipped"
+        )
+    if batch.storage_failures:
+        stats_lines.append(
+            f"<b>⚠️ Storage copy failed:</b> {batch.storage_failures} (Telegram file ID preserved)"
+        )
+    footer = "Tap <b>✅ DONE</b> to save immediately, or send more files/photo."
+    stats_block = "\n".join(stats_lines)
+
+    if not batch.added_labels:
+        text = f"{header}\n\n{stats_block}\n\n{footer}"
+        return text[:max_length]
+
+    fixed_overhead = len(header) + len(stats_block) + len(footer) + 48
+    budget = max(0, max_length - fixed_overhead)
+    added_lines: list[str] = []
+    used = 0
+    for idx, raw_lbl in enumerate(batch.added_labels, 1):
+        safe_lbl = html.escape(str(raw_lbl)[:120])
+        line = f"+ {safe_lbl}"
+        remaining = len(batch.added_labels) - idx
+        reserve = 32 if remaining > 0 else 0
+        if used + len(line) + 1 + reserve > budget:
+            added_lines.append(f"… and {remaining + 1} more file(s)")
+            break
+        added_lines.append(line)
+        used += len(line) + 1
+
+    added_block = "<b>Added:</b>\n" + "\n".join(added_lines)
+    text = f"{header}\n\n{added_block}\n\n{stats_block}\n\n{footer}"
+    if len(text) >= TELEGRAM_MESSAGE_LIMIT:
+        fallback = f"{header}\n\n{stats_block}\n\n{footer}"
+        return fallback[: TELEGRAM_MESSAGE_LIMIT - 1]
+    return text
+
+
+async def _send_summary_after_debounce(
+    key: tuple[int, int],
+    session_token: str,
+    message: Message,
+    state: FSMContext,
+) -> None:
+    try:
+        await asyncio.sleep(SUMMARY_DEBOUNCE_SECONDS)
+    except asyncio.CancelledError:
+        return
+
+    try:
+        current_state = await state.get_state()
+        if current_state != MovieAddStates.waiting_for_files.state:
+            return
+        data = await state.get_data()
+        if data.get("upload_session_id") != session_token:
+            return
+
+        batch = _pending_batches.pop(key, None)
+        if batch is None or batch.session_token != session_token:
+            return
+
+        media_files = list(data.get("media_files", []))
+        has_poster = bool(data.get("poster_file_id"))
+        text = _format_upload_summary(batch, len(media_files), has_poster)
+        await message.answer(
+            text,
+            reply_markup=get_movie_files_menu_keyboard(len(media_files)),
+        )
+    except asyncio.CancelledError:
+        return
+    except Exception:
+        logger.exception("Failed sending debounced upload summary for key=%s", key)
+    finally:
+        if _summary_tasks.get(key) is asyncio.current_task():
+            _summary_tasks.pop(key, None)
+
+
+def _schedule_upload_summary(
+    key: tuple[int, int],
+    session_token: str,
+    message: Message,
+    state: FSMContext,
+) -> None:
+    """Cancel any existing timer and start a fresh 3-second debounce task."""
+    _cancel_timer_only(key)
+    task = asyncio.create_task(
+        _send_summary_after_debounce(key, session_token, message, state)
+    )
+    _summary_tasks[key] = task
+
+
+async def _ensure_upload_session_token(state: FSMContext) -> str:
+    data = await state.get_data()
+    token = data.get("upload_session_id")
+    if not token:
+        token = uuid.uuid4().hex
+        await state.update_data(upload_session_id=token)
+    return str(token)
+
+
 async def _prompt_movie_files_step(
     message: Message,
     state: FSMContext,
@@ -164,6 +326,8 @@ async def _prompt_movie_files_step(
     data = await state.get_data()
     media_files = list(data.get("media_files", []))
     poster_status = "Yes" if data.get("poster_file_id") else "No"
+    if not data.get("upload_session_id"):
+        await state.update_data(upload_session_id=uuid.uuid4().hex)
     await state.set_state(MovieAddStates.waiting_for_files)
 
     if not media_files:
@@ -247,6 +411,7 @@ async def start_add_movie(message: Message, state: FSMContext) -> None:
 @router.message(F.text.in_({"❌ CANCEL", "❌ Cancel"}), StateFilter(MovieAddStates))
 async def cancel_add_movie(message: Message, state: FSMContext) -> None:
     """Cancel Add Movie workflow at any stage and return to admin dashboard."""
+    cancel_pending_upload_summary(message)
     await state.clear()
     async with get_session() as session:
         admin = await guard_admin(
@@ -307,6 +472,7 @@ async def back_from_title_to_year(message: Message, state: FSMContext) -> None:
 )
 async def back_from_files_to_title(message: Message, state: FSMContext) -> None:
     """Go back from Upload step to Movie Name step, preserving data and uploaded files."""
+    cancel_pending_upload_summary(message)
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
@@ -450,6 +616,7 @@ async def done_movie_files(message: Message, state: FSMContext) -> None:
 
         lock = _get_upload_lock(message)
         async with lock:
+            cancel_pending_upload_summary(message)
             current_state = await state.get_state()
             if current_state != MovieAddStates.waiting_for_files.state:
                 await message.answer("This action has already completed or expired.")
@@ -522,6 +689,7 @@ async def remove_last_movie_file(message: Message, state: FSMContext) -> None:
 
         lock = _get_upload_lock(message)
         async with lock:
+            cancel_pending_upload_summary(message)
             data = await state.get_data()
             media_files = list(data.get("media_files", []))
             if media_files:
@@ -537,7 +705,7 @@ async def remove_last_movie_file(message: Message, state: FSMContext) -> None:
 
 @router.message(MovieAddStates.waiting_for_files, F.photo)
 async def process_movie_poster_in_upload(message: Message, state: FSMContext) -> None:
-    """Accept a photo during upload as the movie poster (last photo wins, not counted as file)."""
+    """Accept a photo during upload as the movie poster (last photo wins, debounced summary)."""
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
@@ -548,22 +716,22 @@ async def process_movie_poster_in_upload(message: Message, state: FSMContext) ->
         if not message.photo:
             return
 
+        key = _user_key(message)
+        _cancel_timer_only(key)
         lock = _get_upload_lock(message)
         async with lock:
+            _cancel_timer_only(key)
+            session_token = await _ensure_upload_session_token(state)
             photo = message.photo[-1]
-            data = await state.get_data()
-            media_files = list(data.get("media_files", []))
             await state.update_data(poster_file_id=photo.file_id)
-            await _prompt_movie_files_step(
-                message,
-                state,
-                prefix="🖼️ <b>Poster saved!</b> (Not counted as a movie file.)\n\n",
-            )
+            batch = _get_or_create_batch(key, session_token)
+            batch.poster_updated = True
+            _schedule_upload_summary(key, session_token, message, state)
 
 
 @router.message(MovieAddStates.waiting_for_files, F.video | F.document)
 async def process_movie_file_upload(message: Message, state: FSMContext) -> None:
-    """Accept a Telegram video or document, copy to STORAGE_CHANNEL_ID, and stay in upload screen."""
+    """Accept a Telegram video or document, save immediately, and send ONE debounced summary."""
     async with get_session() as session:
         admin = await guard_admin(
             message, session, required_permission=AdminPermission.MOVIES_MANAGE
@@ -602,8 +770,13 @@ async def process_movie_file_upload(message: Message, state: FSMContext) -> None
             )
             return
 
+        key = _user_key(message)
+        _cancel_timer_only(key)
         lock = _get_upload_lock(message)
         async with lock:
+            _cancel_timer_only(key)
+            session_token = await _ensure_upload_session_token(state)
+            batch = _get_or_create_batch(key, session_token)
             data = await state.get_data()
             media_files = list(data.get("media_files", []))
 
@@ -622,13 +795,13 @@ async def process_movie_file_upload(message: Message, state: FSMContext) -> None
                     message.message_id,
                     file_unique_id,
                 )
+                batch.skipped_duplicates += 1
+                _schedule_upload_summary(key, session_token, message, state)
                 return
 
             if len(media_files) >= MAX_FILES_PER_MOVIE:
-                await message.answer(
-                    f"⚠️ Maximum limit of {MAX_FILES_PER_MOVIE} files reached. Tap <b>✅ DONE</b> to save.",
-                    reply_markup=get_movie_files_menu_keyboard(len(media_files)),
-                )
+                batch.over_limit_count += 1
+                _schedule_upload_summary(key, session_token, message, state)
                 return
 
             next_index = len(media_files) + 1
@@ -681,11 +854,10 @@ async def process_movie_file_upload(message: Message, state: FSMContext) -> None
             })
             await state.update_data(media_files=media_files)
 
-            prefix = f"✅ Added <b>{html.escape(auto_label)}</b>.\n"
+            batch.added_labels.append(auto_label)
             if storage_copy_failed:
-                prefix += "⚠️ Storage channel copy failed; original Telegram file ID preserved.\n"
-            prefix += "\n"
-            await _prompt_movie_files_step(message, state, prefix=prefix)
+                batch.storage_failures += 1
+            _schedule_upload_summary(key, session_token, message, state)
 
 
 @router.message(MovieAddStates.waiting_for_files)
