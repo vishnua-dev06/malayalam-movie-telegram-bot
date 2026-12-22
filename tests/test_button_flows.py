@@ -230,10 +230,10 @@ async def test_2_on_year_screen_press_add_movie(router_factory) -> None:
             assert BTN_MALAYALAM_LATEST in btns
             assert BTN_MALAYALAM_DUBBED in btns
         else:
-            assert state == MovieAddStates.waiting_for_title.state, (
+            assert state == MovieAddStates.waiting_for_category.state, (
                 f"state={state!r}, reply={last['text']!r}, btns={btns!r}"
             )
-            assert "Step 1/6: Title" in (last["text"] or "")
+            assert "Step 1/4: Category" in (last["text"] or "")
             assert "❌ CANCEL" in btns
     finally:
         restore()
@@ -254,14 +254,14 @@ async def test_3_during_add_movie_send_admin_and_latest_movies(router_factory) -
             assert BTN_MALAYALAM_LATEST in btns_start
             return
 
-        assert state_after_start == MovieAddStates.waiting_for_title.state, (
-            f"Add Movie failed to enter waiting_for_title: state={state_after_start!r}, "
+        assert state_after_start == MovieAddStates.waiting_for_category.state, (
+            f"Add Movie failed to enter waiting_for_category: state={state_after_start!r}, "
             f"reply={last_start['text']!r}, btns={btns_start!r}"
         )
-        assert "Step 1/6: Title" in (last_start["text"] or "")
+        assert "Step 1/4: Category" in (last_start["text"] or "")
         assert "❌ CANCEL" in btns_start
 
-        # Send "/admin" while waiting for movie title -> cancels flow and opens Admin Control Panel
+        # Send "/admin" while in Add Movie -> cancels flow and opens Admin Control Panel
         await dp.feed_update(bot, _make_update(OWNER_ID, "/admin", 2))
         state_after_admin = await storage.get_state(key)
         data_after_admin = await storage.get_data(key)
@@ -274,7 +274,7 @@ async def test_3_during_add_movie_send_admin_and_latest_movies(router_factory) -
 
         # Re-enter Add Movie, then send "🎬 Malayalam Latest Movies" -> cancels and opens year screen
         await dp.feed_update(bot, _make_update(OWNER_ID, "🎬 Add Movie", 3))
-        assert await storage.get_state(key) == MovieAddStates.waiting_for_title.state
+        assert await storage.get_state(key) == MovieAddStates.waiting_for_category.state
 
         await dp.feed_update(bot, _make_update(OWNER_ID, BTN_MALAYALAM_LATEST, 4))
         state_after_latest = await storage.get_state(key)

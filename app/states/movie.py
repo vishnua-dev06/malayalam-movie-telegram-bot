@@ -6,16 +6,12 @@ from aiogram.fsm.state import State, StatesGroup
 
 
 class MovieAddStates(StatesGroup):
-    """FSM state machine for the Add Movie workflow."""
+    """FSM state machine for the simplified 4-step Add Movie workflow."""
 
-    waiting_for_title = State()
-    waiting_for_description = State()
-    waiting_for_year = State()
     waiting_for_category = State()
-    waiting_for_poster = State()
-    waiting_for_upload_choice = State()
+    waiting_for_year = State()
+    waiting_for_title = State()
     waiting_for_files = State()
-    waiting_for_confirmation = State()
 
 
 class MovieEditStates(StatesGroup):

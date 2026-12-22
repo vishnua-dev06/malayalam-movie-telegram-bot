@@ -213,15 +213,15 @@ async def harness(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_add_movie_admin_command_in_description_cancels_and_opens_admin(harness):
+async def test_add_movie_admin_command_in_title_cancels_and_opens_admin(harness):
     send, get_sd, set_sd = await harness()
-    await set_sd(OWNER_ID, MovieAddStates.waiting_for_description, {"title": "Test Film", "links": []})
+    await set_sd(OWNER_ID, MovieAddStates.waiting_for_title, {"category_id": 1, "release_year": 2026, "links": []})
 
     replies = await send(OWNER_ID, "/admin")
     state, data = await get_sd(OWNER_ID)
 
     assert state is None
-    assert "description" not in data
+    assert "title" not in data
     assert any("Admin Control Panel" in (r["text"] or "") for r in replies)
 
 
@@ -239,22 +239,16 @@ async def test_add_movie_main_menu_category_button_cancels_and_opens_years(harne
 
 
 @pytest.mark.asyncio
-async def test_add_movie_skip_and_cancel_still_work(harness):
+async def test_add_movie_cancel_still_works(harness):
     send, get_sd, set_sd = await harness()
-    await set_sd(OWNER_ID, MovieAddStates.waiting_for_description, {"title": "Test Film", "links": []})
-
-    replies = await send(OWNER_ID, "⏭ Skip Description")
-    state, data = await get_sd(OWNER_ID)
-    assert state == MovieAddStates.waiting_for_year.state
-    assert data.get("description") is None
-    assert any("Release Year" in (r["text"] or "") for r in replies)
+    await set_sd(OWNER_ID, MovieAddStates.waiting_for_title, {"category_id": 1, "release_year": 2026, "links": []})
 
     replies = await send(OWNER_ID, "/cancel")
     state, _ = await get_sd(OWNER_ID)
     assert state is None
     assert any("Add Movie Cancelled" in (r["text"] or "") for r in replies)
 
-    await set_sd(OWNER_ID, MovieAddStates.waiting_for_title, {"links": []})
+    await set_sd(OWNER_ID, MovieAddStates.waiting_for_category, {"links": []})
     replies = await send(OWNER_ID, "❌ CANCEL")
     state, _ = await get_sd(OWNER_ID)
     assert state is None

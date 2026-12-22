@@ -464,24 +464,24 @@ def test_all_movie_workflows_use_reply_keyboards_exclusively():
     """Add, Edit, and Delete Movie keyboards are all ReplyKeyboardMarkup."""
     from app.keyboards.admin_menu import (
         get_movie_cancel_keyboard,
-        get_movie_confirm_keyboard,
         get_movie_delete_confirm_keyboard,
         get_movie_delete_search_results_keyboard,
         get_movie_edit_confirm_keyboard,
         get_movie_edit_link_type_keyboard,
         get_movie_edit_links_menu_keyboard,
         get_movie_edit_menu_keyboard,
-        get_movie_link_type_keyboard,
-        get_movie_links_menu_keyboard,
+        get_movie_files_menu_keyboard,
         get_movie_management_keyboard,
+        get_movie_title_keyboard,
+        get_movie_year_keyboard,
     )
 
     kbs = [
         get_movie_management_keyboard(),
         get_movie_cancel_keyboard(),
-        get_movie_link_type_keyboard(),
-        get_movie_links_menu_keyboard(0),
-        get_movie_confirm_keyboard(),
+        get_movie_year_keyboard(),
+        get_movie_title_keyboard(),
+        get_movie_files_menu_keyboard(0),
         get_movie_edit_menu_keyboard(),
         get_movie_edit_link_type_keyboard(),
         get_movie_edit_links_menu_keyboard([]),

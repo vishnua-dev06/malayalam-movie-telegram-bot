@@ -54,12 +54,11 @@ def _make_admin_msg(text: str | None = None, user_id: int = 7412083181) -> Messa
 async def test_add_movie_upload_three_files_continuously_no_label_step(
     memory_fsm_context: FSMContext,
 ):
-    """Poster -> Upload Movie Files -> 3 files continuously (no label prompt) -> Done -> Review."""
+    """Upload screen -> photo poster + 3 files continuously (no label prompt) -> DONE."""
     from app.handlers.admin_movie import (
-        done_or_skip_movie_files,
-        enter_upload_files_step,
+        done_movie_files,
         process_movie_file_upload,
-        process_movie_poster_photo,
+        process_movie_poster_in_upload,
         remove_last_movie_file,
     )
     from aiogram.types import PhotoSize
@@ -68,8 +67,8 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
     mock_session = AsyncMock()
     fake_settings = SimpleNamespace(STORAGE_CHANNEL_ID=-1003763910569)
 
-    await memory_fsm_context.set_state(MovieAddStates.waiting_for_poster)
-    await memory_fsm_context.set_data({"title": "Aavesham", "links": []})
+    await memory_fsm_context.set_state(MovieAddStates.waiting_for_files)
+    await memory_fsm_context.set_data({"title": "Aavesham", "category_id": 1, "release_year": 2024, "links": []})
 
     with patch("app.handlers.admin_movie.guard_admin", return_value=admin), \
          patch("app.handlers.admin_movie.get_settings", return_value=fake_settings), \
@@ -79,18 +78,12 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
             yield mock_session
         mock_get_session.side_effect = fake_get_session
 
-        # 0. Poster upload shows 📁 Upload Movie Files button
+        # 0. Poster upload stays in waiting_for_files and sets poster_file_id
         msg_poster = _make_admin_msg()
         msg_poster.photo = [PhotoSize(file_id="poster_fid", file_unique_id="pu1", width=800, height=800)]
-        await process_movie_poster_photo(msg_poster, memory_fsm_context)
-        assert await memory_fsm_context.get_state() == MovieAddStates.waiting_for_upload_choice.state
-        kb = msg_poster.answer.call_args[1]["reply_markup"]
-        assert "📁 Upload Movie Files" in [b.text for r in kb.keyboard for b in r]
-
-        # Tap 📁 Upload Movie Files
-        msg_enter = _make_admin_msg("📁 Upload Movie Files")
-        await enter_upload_files_step(msg_enter, memory_fsm_context)
+        await process_movie_poster_in_upload(msg_poster, memory_fsm_context)
         assert await memory_fsm_context.get_state() == MovieAddStates.waiting_for_files.state
+        assert (await memory_fsm_context.get_data())["poster_file_id"] == "poster_fid"
 
         # 1. Upload File 1 (video with original filename) -> stays in waiting_for_files immediately
         msg_f1 = _make_admin_msg()
@@ -146,8 +139,9 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
         assert "File 3" in summary_text
         upload_kb = msg_f3.answer.call_args[1]["reply_markup"]
         upload_btns = [b.text for r in upload_kb.keyboard for b in r]
-        assert "✅ DONE UPLOADING" in upload_btns
-        assert "🗑 REMOVE LAST FILE" in upload_btns
+        assert "✅ DONE" in upload_btns
+        assert "🗑 Remove Last File" in upload_btns
+        assert "⬅️ Go Back" in upload_btns
         assert "❌ CANCEL" in upload_btns
 
         data = await memory_fsm_context.get_data()
@@ -158,14 +152,16 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
         ]
         assert [mf["storage_message_id"] for mf in data["media_files"]] == [9001, 9002, 9003]
 
-        # 4. Remove last file & Done Uploading -> goes straight to Review
-        msg_rem = _make_admin_msg("🗑 REMOVE LAST FILE")
+        # 4. Remove last file & DONE -> saves immediately
+        msg_rem = _make_admin_msg("🗑 Remove Last File")
         await remove_last_movie_file(msg_rem, memory_fsm_context)
         assert len((await memory_fsm_context.get_data())["media_files"]) == 2
 
-        msg_done = _make_admin_msg("✅ DONE UPLOADING")
-        await done_or_skip_movie_files(msg_done, memory_fsm_context)
-        assert await memory_fsm_context.get_state() == MovieAddStates.waiting_for_confirmation.state
+        saved = Movie(id=99, title="Aavesham", release_year=2024, category_id=1, is_active=True)
+        msg_done = _make_admin_msg("✅ DONE")
+        with patch("app.handlers.admin_movie.movie_admin_service.create_movie", AsyncMock(return_value=(True, "ok", saved))):
+            await done_movie_files(msg_done, memory_fsm_context)
+        assert await memory_fsm_context.get_state() is None
 
 
 @pytest.mark.asyncio

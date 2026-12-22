@@ -191,11 +191,13 @@ async def test_year_selection_handles_missing_context_invalid_and_unicode_digit(
 async def test_add_movie_works_from_browsing_states_and_never_opens_public_year_menu():
     dp, root, bot, sent = _setup_dp()
     owner = Admin(id=1, telegram_id=9001, role=AdminRole.OWNER.value, is_active=True)
+    cat = Category(id=1, name="Malayalam Movies", slug="malayalam-movies", is_active=True)
     try:
         with (
             patch("app.handlers.admin_movie.get_session", side_effect=lambda: _DummySessionCtx()),
             patch("app.handlers.admin_movie.guard_admin", AsyncMock(return_value=owner)),
             patch("app.handlers.admin_movie.audit_service.log_audit_event", AsyncMock()),
+            patch("app.handlers.admin_movie.catalogue_service.get_active_categories", AsyncMock(return_value=[cat])),
         ):
             for idx, start_state in enumerate(
                 (None, CatalogueStates.MAIN_MENU, CatalogueStates.BROWSING_YEAR, CatalogueStates.BROWSING_MOVIES, AdminMgmtStates.menu),
@@ -206,8 +208,8 @@ async def test_add_movie_works_from_browsing_states_and_never_opens_public_year_
                 await ctx.set_state(start_state)
                 await ctx.set_data({"category_id": 1, "year": 2026})
                 await dp.feed_update(bot, _msg(uid, "🎬 Add Movie", idx))
-                assert await ctx.get_state() == MovieAddStates.waiting_for_title.state
-                assert "Step 1/6: Title" in sent[-1]["text"]
+                assert await ctx.get_state() == MovieAddStates.waiting_for_category.state
+                assert "Step 1/4: Category" in sent[-1]["text"]
     finally:
         _detach_routers(root)
 
@@ -309,27 +311,19 @@ async def test_add_movie_full_fsm_progression_through_confirmation():
             ctx = dp.fsm.get_context(bot=bot, chat_id=uid, user_id=uid)
 
             await dp.feed_update(bot, _msg(uid, "/addmovie", 1))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_title.state
-
-            await dp.feed_update(bot, _msg(uid, "Premalu", 2))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_description.state
-
-            await dp.feed_update(bot, _msg(uid, "⏭ Skip Description", 3))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_year.state
-
-            await dp.feed_update(bot, _msg(uid, "2024", 4))
             assert await ctx.get_state() == MovieAddStates.waiting_for_category.state
 
-            await dp.feed_update(bot, _msg(uid, "📁 Malayalam Movies", 5))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_poster.state
+            await dp.feed_update(bot, _msg(uid, "📁 Malayalam Movies", 2))
+            assert await ctx.get_state() == MovieAddStates.waiting_for_year.state
 
-            await dp.feed_update(bot, _msg(uid, "⏭ Skip Poster", 6))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_upload_choice.state
+            await dp.feed_update(bot, _msg(uid, "📅 2024", 3))
+            assert await ctx.get_state() == MovieAddStates.waiting_for_title.state
 
-            await dp.feed_update(bot, _msg(uid, "⏭ Skip Files", 7))
-            assert await ctx.get_state() == MovieAddStates.waiting_for_confirmation.state
+            await dp.feed_update(bot, _msg(uid, "Premalu", 4))
+            assert await ctx.get_state() == MovieAddStates.waiting_for_files.state
 
-            await dp.feed_update(bot, _msg(uid, "✅ Confirm & Save", 8))
+            await ctx.update_data(media_files=[{"media_type": "video", "telegram_file_id": "fid1", "label": "P.mkv"}])
+            await dp.feed_update(bot, _msg(uid, "✅ DONE", 5))
             assert await ctx.get_state() is None
             mock_create.assert_awaited_once()
             passed_data = mock_create.await_args.kwargs["data"]

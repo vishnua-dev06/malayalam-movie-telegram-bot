@@ -318,17 +318,6 @@ def get_movie_cancel_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
-def get_movie_skip_cancel_keyboard(
-    skip_text: str = "⏭ Skip", skip_callback: str = ""
-) -> ReplyKeyboardMarkup:
-    """ReplyKeyboardMarkup with Skip and Cancel buttons for optional steps."""
-    return ReplyKeyboardMarkup(
-        keyboard=[[KeyboardButton(text=skip_text), KeyboardButton(text="❌ CANCEL")]],
-        resize_keyboard=True,
-        one_time_keyboard=False,
-    )
-
-
 def build_admin_category_button_map(
     categories: Sequence[Category],
 ) -> tuple[list[tuple[str, Category]], dict[str, int]]:
@@ -369,12 +358,12 @@ def get_movie_category_keyboard(categories: Sequence[Category]) -> ReplyKeyboard
     )
 
 
-def get_movie_link_type_keyboard() -> ReplyKeyboardMarkup:
-    """ReplyKeyboardMarkup for choosing link type in Add Movie."""
+def get_movie_year_keyboard() -> ReplyKeyboardMarkup:
+    """ReplyKeyboardMarkup for choosing release year in Add Movie."""
     keyboard = [
-        [KeyboardButton(text="👁️ Watch"), KeyboardButton(text="📥 Download")],
-        [KeyboardButton(text="📱 Telegram"), KeyboardButton(text="🔍 Search Bot")],
-        [KeyboardButton(text="🌐 Other"), KeyboardButton(text="❌ CANCEL")],
+        [KeyboardButton(text="📅 2027"), KeyboardButton(text="📅 2026"), KeyboardButton(text="📅 2025")],
+        [KeyboardButton(text="📅 2024"), KeyboardButton(text="📅 2023")],
+        [KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="❌ CANCEL")],
     ]
     return ReplyKeyboardMarkup(
         keyboard=keyboard,
@@ -383,40 +372,10 @@ def get_movie_link_type_keyboard() -> ReplyKeyboardMarkup:
     )
 
 
-def get_movie_links_menu_keyboard(link_count: int = 0) -> ReplyKeyboardMarkup:
-    """ReplyKeyboardMarkup for Add Movie link management."""
-    keyboard: list[list[KeyboardButton]] = []
-    if link_count == 0:
-        keyboard.append([
-            KeyboardButton(text="➕ Add a Link"),
-            KeyboardButton(text="⏭ Skip Links"),
-        ])
-    elif link_count < MAX_LINKS_PER_MOVIE:
-        keyboard.append([
-            KeyboardButton(text="➕ Add Another Link"),
-            KeyboardButton(text="✅ Done Adding Links"),
-        ])
-    else:
-        keyboard.append([KeyboardButton(text="✅ Done Adding Links")])
-    keyboard.append([KeyboardButton(text="❌ CANCEL")])
+def get_movie_title_keyboard() -> ReplyKeyboardMarkup:
+    """ReplyKeyboardMarkup for entering movie name in Add Movie."""
     return ReplyKeyboardMarkup(
-        keyboard=keyboard,
-        resize_keyboard=True,
-        one_time_keyboard=False,
-    )
-
-
-def get_movie_post_poster_keyboard() -> ReplyKeyboardMarkup:
-    """ReplyKeyboardMarkup shown after poster step to enter Upload Movie Files or skip."""
-    keyboard = [
-        [KeyboardButton(text="📁 Upload Movie Files")],
-        [
-            KeyboardButton(text="⏭ Skip Files"),
-            KeyboardButton(text="❌ CANCEL"),
-        ],
-    ]
-    return ReplyKeyboardMarkup(
-        keyboard=keyboard,
+        keyboard=[[KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="❌ CANCEL")]],
         resize_keyboard=True,
         one_time_keyboard=False,
     )
@@ -426,32 +385,16 @@ def get_movie_files_menu_keyboard(file_count: int = 0) -> ReplyKeyboardMarkup:
     """ReplyKeyboardMarkup for Add Movie continuous Telegram file upload step."""
     keyboard: list[list[KeyboardButton]] = []
     if file_count == 0:
-        keyboard.append([
-            KeyboardButton(text="✅ DONE UPLOADING"),
-            KeyboardButton(text="⏭ Skip Files"),
-        ])
+        keyboard.append([KeyboardButton(text="✅ DONE")])
     else:
         keyboard.append([
-            KeyboardButton(text="✅ DONE UPLOADING"),
-            KeyboardButton(text="🗑 REMOVE LAST FILE"),
+            KeyboardButton(text="✅ DONE"),
+            KeyboardButton(text="🗑 Remove Last File"),
         ])
-    keyboard.append([KeyboardButton(text="❌ CANCEL")])
-    return ReplyKeyboardMarkup(
-        keyboard=keyboard,
-        resize_keyboard=True,
-        one_time_keyboard=False,
-    )
-
-
-def get_movie_confirm_keyboard() -> ReplyKeyboardMarkup:
-    """ReplyKeyboardMarkup for final Add Movie confirmation."""
-    keyboard = [
-        [KeyboardButton(text="✅ Confirm & Save")],
-        [
-            KeyboardButton(text="🔄 Start Over"),
-            KeyboardButton(text="❌ CANCEL"),
-        ],
-    ]
+    keyboard.append([
+        KeyboardButton(text="⬅️ Go Back"),
+        KeyboardButton(text="❌ CANCEL"),
+    ])
     return ReplyKeyboardMarkup(
         keyboard=keyboard,
         resize_keyboard=True,

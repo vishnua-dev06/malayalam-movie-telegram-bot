@@ -203,9 +203,9 @@ async def test_single_mode_add_movie_opens_title_step_from_every_user_screen(sta
 
         await dp.feed_update(bot, _make_update(OWNER_ID, BTN_ADD_MOVIE, 1))
 
-        assert await storage.get_state(key) == MovieAddStates.waiting_for_title.state
+        assert await storage.get_state(key) == MovieAddStates.waiting_for_category.state
         assert len(sent) == 1
-        assert "Step 1/6: Title" in (sent[0]["text"] or "")
+        assert "Step 1/4: Category" in (sent[0]["text"] or "")
         assert "❌ CANCEL" in _keyboard_texts(sent[0]["reply_markup"])
     finally:
         restore()
