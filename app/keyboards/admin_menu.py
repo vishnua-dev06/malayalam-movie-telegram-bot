@@ -93,6 +93,7 @@ def get_movie_management_keyboard(
         ],
         [
             KeyboardButton(text="🗑 Delete Movie"),
+            KeyboardButton(text="↕️ Arrange Movies"),
         ],
         [
             KeyboardButton(text="⬅️ Go Back"),
@@ -739,6 +740,74 @@ def get_movie_delete_success_keyboard() -> ReplyKeyboardMarkup:
         [KeyboardButton(text="🏠 Admin Dashboard")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
+
+
+# ==============================================================================
+# Arrange Movies Keyboards
+# ==============================================================================
+
+
+def get_movie_arrange_year_keyboard(years: Sequence[int]) -> ReplyKeyboardMarkup:
+    """Reply keyboard showing only years that have active movies."""
+    keyboard: list[list[KeyboardButton]] = []
+    row: list[KeyboardButton] = []
+    for i, year in enumerate(years):
+        row.append(KeyboardButton(text=f"📅 {year}"))
+        if len(row) == 3 or i == len(years) - 1:
+            keyboard.append(row)
+            row = []
+    keyboard.append([KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="❌ CANCEL")])
+    return ReplyKeyboardMarkup(
+        keyboard=keyboard,
+        resize_keyboard=True,
+        one_time_keyboard=False,
+    )
+
+
+def get_movie_arrange_grid_keyboard(
+    pairs: Sequence[tuple[str, Movie]],
+    page: int = 1,
+    total_pages: int = 1,
+    movies_per_row: int = 2,
+) -> ReplyKeyboardMarkup:
+    """Reply keyboard displaying movies laid out like the user catalogue list."""
+    per_row = max(1, min(movies_per_row, 3))
+    keyboard: list[list[KeyboardButton]] = []
+    row: list[KeyboardButton] = []
+    for i, (label, _) in enumerate(pairs):
+        row.append(KeyboardButton(text=label))
+        if len(row) == per_row or i == len(pairs) - 1:
+            keyboard.append(row)
+            row = []
+
+    if total_pages > 1:
+        pagination_row: list[KeyboardButton] = []
+        if page > 1:
+            pagination_row.append(KeyboardButton(text="⬅️ Previous Page"))
+        if page < total_pages:
+            pagination_row.append(KeyboardButton(text="➡️ Next Page"))
+        if pagination_row:
+            keyboard.append(pagination_row)
+
+    keyboard.append([KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="❌ CANCEL")])
+    return ReplyKeyboardMarkup(
+        keyboard=keyboard,
+        resize_keyboard=True,
+        one_time_keyboard=False,
+    )
+
+
+def get_movie_arrange_move_keyboard() -> ReplyKeyboardMarkup:
+    """Reply keyboard with directional reorder controls for the selected movie."""
+    return ReplyKeyboardMarkup(
+        keyboard=[
+            [KeyboardButton(text="◀️ Left"), KeyboardButton(text="🔼 Up"), KeyboardButton(text="▶️ Right")],
+            [KeyboardButton(text="🔽 Down"), KeyboardButton(text="⏫ Top"), KeyboardButton(text="✅ Done")],
+            [KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="❌ CANCEL")],
+        ],
+        resize_keyboard=True,
+        one_time_keyboard=False,
+    )
 
 
 # ==============================================================================

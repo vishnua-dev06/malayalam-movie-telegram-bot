@@ -26,6 +26,7 @@ from app.keyboards.navigation import (
     BTN_ADMIN_DASHBOARD,
     BTN_ADMIN_MANAGEMENT,
     BTN_ADMIN_PANEL,
+    BTN_ARRANGE_MOVIES,
     BTN_BACK_ADMIN_DASHBOARD,
     BTN_DELETE_MOVIE,
     BTN_EDIT_MOVIE,
@@ -39,7 +40,12 @@ from app.keyboards.navigation import (
     BTN_STATISTICS,
     BTN_USER_MENU,
 )
-from app.states.movie import MovieAddStates, MovieDeleteStates, MovieEditStates
+from app.states.movie import (
+    MovieAddStates,
+    MovieArrangeStates,
+    MovieDeleteStates,
+    MovieEditStates,
+)
 from app.states.movie_request import MovieRequestStates
 from app.states.pending_upload import PendingApprovalStates
 
@@ -74,6 +80,7 @@ _ADMIN_DASHBOARD_BUTTONS = frozenset(
         BTN_ADD_MOVIE,
         BTN_EDIT_MOVIE,
         BTN_DELETE_MOVIE,
+        BTN_ARRANGE_MOVIES,
         BTN_MOVIE_REQUESTS_ADMIN,
     }
 )
@@ -82,6 +89,7 @@ _WIZARD_STATE_GROUPS = (
     MovieAddStates,
     MovieEditStates,
     MovieDeleteStates,
+    MovieArrangeStates,
     MovieRequestStates,
     PendingApprovalStates,
 )
@@ -213,6 +221,11 @@ def build_wizard_escape_router(
 
                 await admin_movie_delete.start_delete_movie(message, state)
                 return
+            if cmd == "/arrangemovies":
+                from app.handlers import admin_movie_arrange
+
+                await admin_movie_arrange.start_arrange_movies(message, state)
+                return
 
         await _cancel_to_fallback_screen(
             message,
@@ -315,6 +328,10 @@ def build_wizard_escape_router(
                 from app.handlers import admin_movie_delete
 
                 await admin_movie_delete.start_delete_movie(message, state)
+            elif btn == BTN_ARRANGE_MOVIES:
+                from app.handlers import admin_movie_arrange
+
+                await admin_movie_arrange.start_arrange_movies(message, state)
             elif btn == BTN_MOVIE_REQUESTS_ADMIN:
                 from app.handlers import movie_request
 

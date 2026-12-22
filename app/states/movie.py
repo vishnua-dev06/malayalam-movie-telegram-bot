@@ -45,3 +45,12 @@ class MovieDeleteStates(StatesGroup):
     confirming = State()
     deleting = State()
 
+
+class MovieArrangeStates(StatesGroup):
+    """FSM state machine for the Arrange Movies workflow."""
+
+    waiting_for_category = State()
+    waiting_for_year = State()
+    selecting_movie = State()
+    moving_movie = State()
+
