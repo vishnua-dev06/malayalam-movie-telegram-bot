@@ -35,8 +35,18 @@ def mongomock_db(monkeypatch: pytest.MonkeyPatch):
     Tests that explicitly patch ``db_connection._database`` or ``get_database``
     continue to override this cleanly.
     """
+    import inspect
+    import mongomock.collection
+
     from app.database import connection as db_connection
     from app.services import admin_service, catalogue_service, subscription_service
+
+    orig_add_update = mongomock.collection.BulkOperationBuilder.add_update
+    if "sort" not in inspect.signature(orig_add_update).parameters:
+        def _compat_add_update(self, selector, doc, multi=False, upsert=False, collation=None, array_filters=None, hint=None, sort=None):
+            return orig_add_update(self, selector, doc, multi=multi, upsert=upsert, collation=collation, array_filters=array_filters, hint=hint)
+
+        monkeypatch.setattr(mongomock.collection.BulkOperationBuilder, "add_update", _compat_add_update)
 
     client = AsyncMongoMockClient()
     db = client["testdb"]

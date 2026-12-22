@@ -122,3 +122,96 @@ async def test_catalogue_cache_cleared_after_add_edit_and_delete(mongomock_db) -
         assert ok is True
         res4 = await catalogue_service.get_movies_by_category_and_year(session, 1, 2026)
         assert [m.title for m in res4.items] == ["First"]
+
+
+@pytest.mark.asyncio
+async def test_move_movie_actions_ends_odd_rows_and_new_movie_above(mongomock_db) -> None:
+    await _seed_admin_and_categories(mongomock_db)
+    await mongomock_db.settings.insert_one({"key": "movies_per_row", "value": "2"})
+    now = datetime.now(UTC)
+    # 5 movies (odd row count with 2 per row). Initial order (display_order=0, id DESC): [5, 4, 3, 2, 1]
+    await mongomock_db.movies.insert_many(
+        [
+            {"id": i, "title": f"M{i}", "release_year": 2026, "category_id": 1, "is_active": True, "display_order": 0, "created_at": now, "updated_at": now}
+            for i in range(1, 6)
+        ]
+    )
+
+    async with get_session() as session:
+        # Left at start clamps to index 0, saves 1..5
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "left")
+        assert ok is True and order == [5, 4, 3, 2, 1]
+
+        # Right on M5 -> [4, 5, 3, 2, 1]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "right")
+        assert ok is True and order == [4, 5, 3, 2, 1]
+
+        # Down on M5 (movies_per_row=2: idx 1 -> idx 3) -> [4, 3, 2, 5, 1]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "down")
+        assert ok is True and order == [4, 3, 2, 5, 1]
+
+        # Down on M5 near end clamps to last (idx 3 -> idx 4) -> [4, 3, 2, 1, 5]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "down")
+        assert ok is True and order == [4, 3, 2, 1, 5]
+
+        # Right on last item clamps -> stays [4, 3, 2, 1, 5]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "right")
+        assert ok is True and order == [4, 3, 2, 1, 5]
+
+        # Up on M5 (idx 4 -> idx 2) -> [4, 3, 5, 2, 1]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "up")
+        assert ok is True and order == [4, 3, 5, 2, 1]
+
+        # Top on M1 (idx 4 -> idx 0) -> [1, 4, 3, 5, 2]
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 1, "top")
+        assert ok is True and order == [1, 4, 3, 5, 2]
+
+    # Verify stored display_orders are 1..5
+    docs = await mongomock_db.movies.find({"category_id": 1, "release_year": 2026}).sort("display_order", 1).to_list(None)
+    assert [d["display_order"] for d in docs] == [1, 2, 3, 4, 5]
+
+    # Verify audit log recorded
+    assert await mongomock_db.audit_logs.count_documents({"action": "movie.reorder"}) >= 1
+
+    # Newly added movie with display_order=0 shows ABOVE all reordered movies (1..5)
+    async with get_session() as session:
+        ok, _, new_mv = await movie_admin_service.create_movie(
+            session, OWNER_ID, {"title": "BrandNew", "release_year": 2026, "category_id": 1}
+        )
+        assert ok is True and new_mv.display_order == 0
+        res = await catalogue_service.get_movies_by_category_and_year(session, 1, 2026)
+        assert res.items[0].id == new_mv.id
+        assert [m.id for m in res.items[1:]] == [1, 4, 3, 5, 2]
+
+
+@pytest.mark.asyncio
+async def test_move_movie_across_multiple_pages_and_unauthorized(mongomock_db) -> None:
+    await _seed_admin_and_categories(mongomock_db)
+    await mongomock_db.settings.insert_one({"key": "movies_per_row", "value": "3"})
+    now = datetime.now(UTC)
+    # 12 movies across 2 pages (page_size=10). Initial order: [12, 11, ..., 1]
+    await mongomock_db.movies.insert_many(
+        [
+            {"id": i, "title": f"P{i}", "release_year": 2026, "category_id": 1, "is_active": True, "display_order": 0, "created_at": now, "updated_at": now}
+            for i in range(1, 13)
+        ]
+    )
+
+    # Non-admin rejected
+    async with get_session() as session:
+        ok, msg, order = await movie_admin_service.move_movie(session, 999999, 1, 2026, 1, "top")
+        assert ok is False and "unauthorized" in msg.lower() and order == []
+
+    # Invalid action rejected
+    async with get_session() as session:
+        ok, msg, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 1, "diagonal")
+        assert ok is False and "invalid" in msg.lower() and order == []
+
+    # Move item from page 2 (id=1, idx=11) up by movies_per_row=3 -> idx=8 (now on page 1!)
+    async with get_session() as session:
+        ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 1, "up")
+        assert ok is True
+        assert order.index(1) == 8
+        page1 = await catalogue_service.get_movies_by_category_and_year(session, 1, 2026, page=1, page_size=10)
+        assert 1 in [m.id for m in page1.items]
+

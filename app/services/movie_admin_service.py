@@ -10,12 +10,19 @@ Handles:
 from __future__ import annotations
 
 from typing import Any
+from pymongo import UpdateOne
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.constants import AdminPermission, MAX_FILES_PER_MOVIE, MAX_LINKS_PER_MOVIE
+from app.core.constants import (
+    AdminPermission,
+    DEFAULT_MOVIES_PER_ROW,
+    MAX_FILES_PER_MOVIE,
+    MAX_LINKS_PER_MOVIE,
+)
 from app.core.logging import get_logger
 from app.database.base import utcnow
+from app.database.connection import get_database
 from app.database.models import Category, MediaItem, Movie, MovieLink
 from app.database.models.movie_link import VALID_LINK_TYPES, validate_url
 from app.services import admin_service, audit_service, catalogue_service
@@ -605,4 +612,102 @@ async def soft_delete_movie(
         except Exception:
             pass
         return False, "An error occurred while deleting the movie.", None
+
+
+_VALID_MOVE_ACTIONS = frozenset({"left", "right", "up", "down", "top"})
+
+
+async def move_movie(
+    session: AsyncSession,
+    actor_telegram_id: int,
+    category_id: int,
+    year: int,
+    movie_id: int,
+    action: str,
+) -> tuple[bool, str, list[int]]:
+    """Reorder an active movie within its (category_id, year) list using bulk_write.
+
+    Actions: ``left`` (-1), ``right`` (+1), ``up`` (-movies_per_row),
+    ``down`` (+movies_per_row), ``top`` (index 0).
+    Saves ``display_order = 1..N`` for the whole list so newly added movies
+    (``display_order = 0``) always appear above reordered movies.
+    """
+    norm_action = (action or "").strip().lower()
+    if norm_action not in _VALID_MOVE_ACTIONS:
+        return False, f"Invalid move action '{action}'.", []
+
+    admin = await admin_service.get_admin(session, actor_telegram_id, include_inactive=False)
+    if admin is None or not admin.has_permission(AdminPermission.MOVIES_MANAGE.value):
+        await audit_service.log_audit_event(
+            session=session,
+            actor_telegram_id=actor_telegram_id,
+            action="movie.reorder_failed",
+            success=False,
+            details=f"Unauthorized reorder attempt (movie_id={movie_id}, action={norm_action})",
+        )
+        return False, "Unauthorized: You do not have permission to reorder movies.", []
+
+    db = get_database()
+
+    # Read movies_per_row fresh from settings
+    per_row_doc = await db.settings.find_one({"key": "movies_per_row"}, {"_id": 0, "value": 1})
+    try:
+        movies_per_row = int(per_row_doc["value"]) if per_row_doc and per_row_doc.get("value") is not None else DEFAULT_MOVIES_PER_ROW
+    except (TypeError, ValueError):
+        movies_per_row = DEFAULT_MOVIES_PER_ROW
+    movies_per_row = max(1, min(movies_per_row, 3))
+
+    # Read active movies fresh (bypass cache), sorted by display_order ASC, id DESC
+    docs = await db.movies.find(
+        {"category_id": category_id, "release_year": year, "is_active": True},
+        {"_id": 0, "id": 1, "display_order": 1, "title": 1},
+    ).sort([("display_order", 1), ("id", -1)]).to_list(None)
+
+    if not docs:
+        return False, "No active movies found in this category and year.", []
+
+    current_idx = next((i for i, d in enumerate(docs) if int(d["id"]) == int(movie_id)), None)
+    if current_idx is None:
+        return False, f"Movie {movie_id} not found in this category and year.", []
+
+    last_idx = len(docs) - 1
+    if norm_action == "left":
+        target_idx = max(0, current_idx - 1)
+    elif norm_action == "right":
+        target_idx = min(last_idx, current_idx + 1)
+    elif norm_action == "up":
+        target_idx = max(0, current_idx - movies_per_row)
+    elif norm_action == "down":
+        target_idx = min(last_idx, current_idx + movies_per_row)
+    else:  # top
+        target_idx = 0
+
+    item = docs.pop(current_idx)
+    docs.insert(target_idx, item)
+
+    now = utcnow()
+    ops = [
+        UpdateOne(
+            {"id": int(doc["id"])},
+            {"$set": {"display_order": pos, "updated_at": now}},
+        )
+        for pos, doc in enumerate(docs, start=1)
+    ]
+    await db.movies.bulk_write(ops, ordered=True)
+
+    ordered_ids = [int(doc["id"]) for doc in docs]
+    catalogue_service.clear_catalogue_cache()
+
+    await audit_service.log_audit_event(
+        session=session,
+        actor_telegram_id=actor_telegram_id,
+        action="movie.reorder",
+        success=True,
+        details=(
+            f"Reordered movie '{item.get('title', movie_id)}' (id={movie_id}, "
+            f"category_id={category_id}, year={year}, action={norm_action}, "
+            f"from={current_idx + 1}, to={target_idx + 1}, total={len(docs)})"
+        ),
+    )
+    return True, f"Moved '{item.get('title', movie_id)}' ({norm_action}).", ordered_ids
 
