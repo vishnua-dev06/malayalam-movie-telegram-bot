@@ -33,14 +33,14 @@ def _model(model_type, document):
 
 def _cached_catalogue_result(function):
     @wraps(function)
-    async def wrapped(database, *args, **kwargs):
+    async def wrapped(session, *args, **kwargs):
         key = (function.__name__, args, tuple(sorted(kwargs.items())))
         now = time.monotonic()
         entry = _catalogue_cache.get(key)
         if entry and now < entry[0]:
             _catalogue_cache.move_to_end(key)
             return entry[1]
-        value = await function(database, *args, **kwargs)
+        value = await function(session, *args, **kwargs)
         _catalogue_cache[key] = (now + _CATALOGUE_CACHE_TTL_SECONDS, value)
         _catalogue_cache.move_to_end(key)
         while len(_catalogue_cache) > _CATALOGUE_CACHE_MAX_ENTRIES:

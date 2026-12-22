@@ -25,7 +25,8 @@ from app.database.models import Admin, Category, MediaItem, Movie, PendingUpload
 from app.handlers import setup_routers
 from app.services import pending_approval_service
 from app.states.catalogue import CatalogueStates
-from app.states.movie import MovieAddStates
+from app.states.movie import MovieAddStates, MovieDeleteStates, MovieEditStates
+from app.states.movie_request import MovieRequestStates
 from app.states.pending_upload import PendingApprovalStates
 from tests.test_stage3_admin_approval import _detach_routers, _make_private_text_update
 
@@ -489,5 +490,47 @@ async def test_multi_admin_isolation(mongomock_db):
 
         await ctx2.set_state(CatalogueStates.MAIN_MENU)
         assert await ctx1.get_state() == PendingApprovalStates.confirming_movie_name.state
+    finally:
+        _detach_routers(root)
+
+
+@pytest.mark.asyncio
+async def test_pending_approval_buttons_do_not_wipe_edit_delete_or_request_state(mongomock_db):
+    """Narrowed StateFilter preserves Edit, Delete, and Movie Request state/data."""
+    admin_id, _ = await _seed_db(mongomock_db)
+    await _add_pending_upload(
+        msg_id=901,
+        file_name="Guarded.mkv",
+        group_key="guarded",
+        detected_title="Guarded",
+        detected_year=2025,
+    )
+
+    dp, root, bot, sent = _setup_bot_and_dispatcher()
+    try:
+        ctx = dp.fsm.get_context(bot=bot, chat_id=admin_id, user_id=admin_id)
+
+        # Edit Movie state preserved
+        await ctx.set_state(MovieEditStates.editing_title)
+        await ctx.set_data({"movie_id": 101, "title": "Original"})
+        await dp.feed_update(bot, _make_private_text_update(admin_id, "✅ Add Movie", 1))
+        assert await ctx.get_state() != PendingApprovalStates.confirming_movie_name.state
+        assert (await ctx.get_data()).get("movie_id") == 101
+
+        # Delete Movie state preserved
+        await ctx.set_state(MovieDeleteStates.waiting_for_search_query)
+        await ctx.set_data({"search_query": "Premalu"})
+        await dp.feed_update(bot, _make_private_text_update(admin_id, "✅ Add Movie", 2))
+        assert await ctx.get_state() != PendingApprovalStates.confirming_movie_name.state
+        assert (await ctx.get_data()).get("search_query") == "Premalu"
+
+        # Movie Request state preserved (even for a non-admin!)
+        user_id = 555666777
+        uctx = dp.fsm.get_context(bot=bot, chat_id=user_id, user_id=user_id)
+        await uctx.set_state(MovieRequestStates.waiting_for_title)
+        await uctx.set_data({"draft_note": "keep"})
+        await dp.feed_update(bot, _make_private_text_update(user_id, "✅ Add Movie", 3))
+        assert await uctx.get_state() != PendingApprovalStates.confirming_movie_name.state
+        assert (await uctx.get_data()).get("draft_note") == "keep"
     finally:
         _detach_routers(root)

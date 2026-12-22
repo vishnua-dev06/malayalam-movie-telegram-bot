@@ -34,8 +34,22 @@ from app.keyboards.admin_menu import (
 )
 from app.services import catalogue_service, pending_approval_service
 from app.services.pending_approval_service import PendingUploadGroupSummary
+from app.states.admin import AdminMgmtStates
+from app.states.catalogue import CatalogueStates
+from app.states.movie import MovieAddStates
 from app.states.pending_upload import PendingApprovalStates
 from app.utils.validators import is_valid_release_year
+
+_PENDING_APPROVAL_ENTRY_STATES = StateFilter(
+    None,
+    PendingApprovalStates,
+    CatalogueStates.MAIN_MENU,
+    CatalogueStates.BROWSING_YEAR,
+    CatalogueStates.BROWSING_MOVIES,
+    CatalogueStates.HOW_TO_DOWNLOAD,
+    AdminMgmtStates,
+    MovieAddStates.waiting_for_files,
+)
 
 logger = get_logger(__name__)
 router = Router(name="admin_pending_approval")
@@ -582,7 +596,7 @@ async def _handle_initial_action(
 
 @router.message(
     F.text.func(_is_confirm_existing_action),
-    StateFilter("*"),
+    _PENDING_APPROVAL_ENTRY_STATES,
 )
 async def handle_confirm_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "✅ Confirm Existing Movie")
@@ -590,7 +604,7 @@ async def handle_confirm_existing_movie(message: Message, state: FSMContext) -> 
 
 @router.message(
     F.text.func(_is_review_movie_action),
-    StateFilter("*"),
+    _PENDING_APPROVAL_ENTRY_STATES,
 )
 async def handle_review_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Review Movie")
@@ -598,7 +612,7 @@ async def handle_review_existing_movie(message: Message, state: FSMContext) -> N
 
 @router.message(
     F.text.func(_is_add_movie_action),
-    StateFilter("*"),
+    _PENDING_APPROVAL_ENTRY_STATES,
 )
 async def handle_start_add_new_movie(message: Message, state: FSMContext) -> None:
     norm_txt = _normalize_btn_text(message.text)
@@ -612,7 +626,7 @@ async def handle_start_add_new_movie(message: Message, state: FSMContext) -> Non
 
 @router.message(
     F.text.func(_is_select_existing_action),
-    StateFilter("*"),
+    _PENDING_APPROVAL_ENTRY_STATES,
 )
 async def handle_start_select_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Select Existing Movie")
@@ -620,7 +634,7 @@ async def handle_start_select_existing_movie(message: Message, state: FSMContext
 
 @router.message(
     F.text.func(_is_reject_upload_action),
-    StateFilter("*"),
+    _PENDING_APPROVAL_ENTRY_STATES,
 )
 async def handle_start_reject_upload(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "❌ Reject Upload")
