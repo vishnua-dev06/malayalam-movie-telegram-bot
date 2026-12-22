@@ -12,9 +12,10 @@ import os
 import sys
 
 
-from aiogram import Bot, Dispatcher
+from aiogram import BaseMiddleware, Bot, Dispatcher
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
+from aiogram.fsm.storage.memory import SimpleEventIsolation
 
 from app.core.config import ConfigError, get_settings
 from app.core.logging import get_logger, setup_logging
@@ -43,6 +44,38 @@ from app.services.telegram_session import RateLimitedAiohttpSession
 from app.services.mongo_fsm_storage import MongoFSMStorage
 from app.services.request_timing import UpdateTimingMiddleware, set_timing_enabled, timing_enabled
 from app.services.user_activity_worker import UserActivityWriter
+
+
+class StateTransitionLoggingMiddleware(BaseMiddleware):
+    """Log user id, text, old/new FSM state, and resolved handler name for messages."""
+
+    async def __call__(self, handler, event, data):
+        state = data.get("state")
+        old_state = await state.get_state() if state is not None else None
+        handler_obj = data.get("handler")
+        callback = getattr(handler_obj, "callback", handler)
+        handler_name = getattr(callback, "__name__", type(callback).__name__)
+        user = getattr(event, "from_user", None)
+        user_id = getattr(user, "id", None)
+        raw_text = getattr(event, "text", None)
+        if old_state == "CloneRegistration:waiting_for_token":
+            text_preview = "[REDACTED]"
+        elif isinstance(raw_text, str):
+            text_preview = raw_text[:80]
+        else:
+            text_preview = None
+        try:
+            return await handler(event, data)
+        finally:
+            new_state = await state.get_state() if state is not None else None
+            get_logger("fsm_trace").info(
+                "FSM_TRACE user_id=%s text=%r old_state=%s new_state=%s handler=%s",
+                user_id,
+                text_preview,
+                old_state,
+                new_state,
+                handler_name,
+            )
 
 
 async def _refresh_clone_settings(bot: Bot, stop: asyncio.Event) -> None:
@@ -138,7 +171,8 @@ async def main() -> int:
     )
     setattr(bot, "_public_clone", args.clone_id is not None)
     storage = MongoFSMStorage()
-    dispatcher = Dispatcher(storage=storage)
+    dispatcher = Dispatcher(storage=storage, events_isolation=SimpleEventIsolation())
+    dispatcher.message.middleware(StateTransitionLoggingMiddleware())
     set_timing_enabled(settings.BOT_TIMING_ENABLED or timing_enabled())
     if timing_enabled():
         dispatcher.update.outer_middleware(UpdateTimingMiddleware())

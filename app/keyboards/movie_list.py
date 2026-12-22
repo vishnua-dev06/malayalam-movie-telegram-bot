@@ -1,4 +1,4 @@
-"""Movie list keyboards — Reply Keyboards with Go Back & Home rows at top and bottom."""
+"""Movie list keyboards — Reply Keyboards with a single Go Back & Main Menu row at the bottom."""
 
 from __future__ import annotations
 
@@ -59,17 +59,15 @@ def get_movie_list_keyboard(
     """Create ReplyKeyboardMarkup for category/year movie list.
 
     Layout:
-    - Top row: [⬅️ Go Back] [🏠 Main Menu]
-    - Middle rows: Movie buttons (2 per row)
+    - Movie rows: Movie buttons (2 per row)
     - Pagination row (if >1 page): [⬅️ Previous Page] / [➡️ Next Page]
-    - Bottom row: [⬅️ Go Back] [🏠 Main Menu]
+    - Single navigation row at bottom: [⬅️ Go Back] [🏠 Main Menu]
     """
     per_row = max(1, min(movies_per_row, 3))
     if pairs is None:
         pairs, _ = build_movie_button_map(pagination.items)
 
-    nav_row = [KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)]
-    keyboard: list[list[KeyboardButton]] = [list(nav_row)]
+    keyboard: list[list[KeyboardButton]] = []
 
     row: list[KeyboardButton] = []
     for i, (label, _) in enumerate(pairs):
@@ -87,7 +85,7 @@ def get_movie_list_keyboard(
         if pagination_row:
             keyboard.append(pagination_row)
 
-    keyboard.append(list(nav_row))
+    keyboard.append([KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)])
 
     return ReplyKeyboardMarkup(
         keyboard=keyboard,

@@ -488,7 +488,7 @@ async def update_movie(
                 await session.flush()
 
                 for el in existing_links:
-                    await session.delete(el)
+                    session.delete(el)
 
         # 5. Commit database changes before recording success audit event
         await session.commit()

@@ -27,7 +27,7 @@ from app.keyboards.movie_request import (
     get_request_language_keyboard,
     get_request_year_keyboard,
 )
-from app.keyboards.navigation import BTN_MAIN_MENU, BTN_MOVIE_REQUESTS_ADMIN
+from app.keyboards.navigation import BTN_BACK, BTN_GO_BACK, BTN_MAIN_MENU, BTN_MOVIE_REQUESTS_ADMIN
 from app.services import movie_request_service
 from app.states.admin import AdminMgmtStates
 from app.states.catalogue import CatalogueStates
@@ -56,7 +56,10 @@ async def start_movie_request(message: Message, state: FSMContext) -> None:
     )
 
 
-@router.message(StateFilter(MovieRequestStates), F.text.in_({BTN_REQ_CANCEL, BTN_MAIN_MENU}))
+@router.message(
+    StateFilter(MovieRequestStates),
+    F.text.in_({BTN_REQ_CANCEL, BTN_GO_BACK, BTN_BACK, BTN_MAIN_MENU}),
+)
 async def handle_request_cancel(message: Message, state: FSMContext) -> None:
     """Cancel Movie Request or jump straight to Main Menu from any step."""
     from app.handlers.menu import return_to_main_menu
@@ -303,7 +306,11 @@ async def handle_admin_requests_pagination(message: Message, state: FSMContext) 
 
 @admin_router.message(
     StateFilter(AdminMovieRequestStates.listing, AdminMovieRequestStates.viewing),
-    F.text.in_({"🔙 Back to Admin Dashboard", "🏠 Admin Dashboard"}),
+    F.text.in_({"🔙 Back to Admin Dashboard", "🏠 Admin Dashboard", "🏠 ADMIN DASHBOARD"}),
+)
+@admin_router.message(
+    AdminMovieRequestStates.listing,
+    F.text.in_({BTN_GO_BACK, BTN_BACK}),
 )
 async def handle_admin_requests_back_dashboard(message: Message, state: FSMContext) -> None:
     from app.handlers.admin import show_admin_panel
@@ -352,7 +359,10 @@ async def handle_admin_request_select(message: Message, state: FSMContext) -> No
     )
 
 
-@admin_router.message(AdminMovieRequestStates.viewing, F.text == "⬅️ Back to Requests")
+@admin_router.message(
+    AdminMovieRequestStates.viewing,
+    F.text.in_({"⬅️ Back to Requests", BTN_GO_BACK, BTN_BACK}),
+)
 async def handle_admin_request_back_to_list(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     await show_admin_requests(message, state, page=data.get("admin_req_page", 1))

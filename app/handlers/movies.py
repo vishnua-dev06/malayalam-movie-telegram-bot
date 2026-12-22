@@ -95,6 +95,7 @@ async def show_movies(
     state: FSMContext,
     page: int = 1,
     nav: NavigationContext | None = None,
+    notice: str | None = None,
 ) -> None:
     """Show paginated movie list for category and year using Reply Keyboard."""
     if nav is None:
@@ -173,6 +174,8 @@ async def show_movies(
     header = f"🎬 <b>{category_display} — {nav.year}</b>"
     if pagination.total_pages > 1:
         header += f"\n\nPage {pagination.page}/{pagination.total_pages} — {pagination.total_count} movies"
+    if notice:
+        header = f"{notice}\n\n{header}"
 
     await message.answer(
         header,
@@ -370,8 +373,13 @@ async def handle_movie_selection(message: Message, state: FSMContext) -> None:
                 text="⚠️ Session expired. Please select a category from the Main Menu:",
             )
             return
-        await message.answer("⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
-        await show_movies(message, state, page=nav.page, nav=nav)
+        await show_movies(
+            message,
+            state,
+            page=nav.page,
+            nav=nav,
+            notice="⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.",
+        )
         return
 
     ok = await deliver_movie_directly(message, state, movie_id, source="category", page=nav.page)

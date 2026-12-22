@@ -77,12 +77,13 @@ def test_dashboard_keyboard_does_not_disturb_admin_management():
 
 
 def test_movie_management_keyboard_has_add_movie_and_back():
-    """Movie management sub-menu has '🎬 Add Movie' and '🔙 Back to Admin Dashboard'."""
+    """Movie management sub-menu has '🎬 Add Movie', '⬅️ Go Back', and '🏠 Admin Dashboard'."""
     kb = get_movie_management_keyboard()
     assert isinstance(kb, ReplyKeyboardMarkup)
     texts = [btn.text for row in kb.keyboard for btn in row]
     assert "🎬 Add Movie" in texts
-    assert "🔙 Back to Admin Dashboard" in texts
+    assert "⬅️ Go Back" in texts
+    assert "🏠 Admin Dashboard" in texts
 
 
 def test_movie_fsm_keyboards_layout():

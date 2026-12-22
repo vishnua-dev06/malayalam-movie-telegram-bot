@@ -159,23 +159,23 @@ def test_movie_delete_search_results_keyboard_multi_page_navigation():
 
 
 def test_movie_delete_confirm_keyboard_is_reply_keyboard():
-    """Confirmation screen uses ReplyKeyboardMarkup with CONFIRM DELETE, BACK, CANCEL."""
+    """Confirmation screen uses ReplyKeyboardMarkup with CONFIRM DELETE, Go Back, CANCEL."""
     kb = get_movie_delete_confirm_keyboard()
     assert isinstance(kb, ReplyKeyboardMarkup)
     assert not isinstance(kb, InlineKeyboardMarkup)
 
     button_texts = [btn.text for row in kb.keyboard for btn in row]
-    assert button_texts == ["🗑 CONFIRM DELETE", "🔙 BACK", "❌ CANCEL"]
+    assert button_texts == ["🗑 CONFIRM DELETE", "⬅️ Go Back", "❌ CANCEL"]
 
 
 def test_movie_delete_success_keyboard_is_reply_keyboard():
-    """Post-deletion screen uses ReplyKeyboardMarkup with DELETE ANOTHER and ADMIN DASHBOARD."""
+    """Post-deletion screen uses ReplyKeyboardMarkup with DELETE ANOTHER and Admin Dashboard."""
     kb = get_movie_delete_success_keyboard()
     assert isinstance(kb, ReplyKeyboardMarkup)
     assert not isinstance(kb, InlineKeyboardMarkup)
 
     button_texts = [btn.text for row in kb.keyboard for btn in row]
-    assert button_texts == ["🗑 DELETE ANOTHER MOVIE", "🏠 ADMIN DASHBOARD"]
+    assert button_texts == ["🗑 DELETE ANOTHER MOVIE", "🏠 Admin Dashboard"]
 
 
 # ==============================================================================

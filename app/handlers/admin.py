@@ -78,11 +78,11 @@ ADMIN_LIST_PAGE_SIZE = 8
 )
 async def show_admin_panel(message: Message, state: FSMContext) -> None:
     """Entrypoint to admin panel via command or Reply Keyboard button."""
-    await state.clear()
     async with get_session() as session:
         admin = await guard_admin(message, session)
         if admin is None:
             return
+        await state.clear()
 
         await audit_service.log_audit_event(
             session=session,
@@ -494,7 +494,7 @@ async def handle_mgmt_settings(message: Message, state: FSMContext) -> None:
     await show_admin_settings(message, state)
 
 
-@router.message(AdminMgmtStates.menu, F.text == "🔙 BACK")
+@router.message(AdminMgmtStates.menu, F.text.in_({"🔙 BACK", "⬅️ Go Back", "🔙 Back to Admin Dashboard"}))
 async def handle_mgmt_back(message: Message, state: FSMContext) -> None:
     await show_admin_panel(message, state)
 
@@ -512,7 +512,7 @@ async def handle_admin_list_pagination(message: Message, state: FSMContext) -> N
     await show_admin_list(message, state, page=target_page)
 
 
-@router.message(AdminMgmtStates.listing, F.text == "🔙 BACK")
+@router.message(AdminMgmtStates.listing, F.text.in_({"🔙 BACK", "⬅️ Go Back", "🔙 Back to Admin Management"}))
 async def handle_admin_list_back(message: Message, state: FSMContext) -> None:
     await handle_admin_management_menu(message, state)
 
@@ -550,7 +550,7 @@ async def handle_admin_list_select(message: Message, state: FSMContext) -> None:
 
 
 @router.message(
-    AdminMgmtStates.viewing, F.text.in_({"📋 Back to Admin List", "🔙 BACK"})
+    AdminMgmtStates.viewing, F.text.in_({"📋 Back to Admin List", "🔙 BACK", "⬅️ Go Back"})
 )
 async def handle_admin_detail_back_to_list(message: Message, state: FSMContext) -> None:
     await show_admin_list(message, state, page=1)
@@ -787,7 +787,7 @@ async def handle_audit_logs_pagination(message: Message, state: FSMContext) -> N
 
 @router.message(
     StateFilter(AdminMgmtStates.viewing_logs, AdminMgmtStates.viewing_settings),
-    F.text == "🔙 BACK",
+    F.text.in_({"🔙 BACK", "⬅️ Go Back", "🔙 Back to Admin Management"}),
 )
 async def handle_mgmt_subview_back(message: Message, state: FSMContext) -> None:
     await handle_admin_management_menu(message, state)

@@ -95,8 +95,8 @@ def get_movie_management_keyboard(
             KeyboardButton(text="🗑 Delete Movie"),
         ],
         [
-            KeyboardButton(text="🔙 Back to Admin Dashboard"),
-            KeyboardButton(text="🏠 User Menu"),
+            KeyboardButton(text="⬅️ Go Back"),
+            KeyboardButton(text="🏠 Admin Dashboard"),
         ],
     ]
     return ReplyKeyboardMarkup(
@@ -123,7 +123,8 @@ def get_admin_management_keyboard() -> ReplyKeyboardMarkup:
             KeyboardButton(text="⚙️ Settings"),
         ],
         [
-            KeyboardButton(text="🔙 Back to Admin Dashboard"),
+            KeyboardButton(text="⬅️ Go Back"),
+            KeyboardButton(text="🏠 Admin Dashboard"),
         ],
     ]
     return ReplyKeyboardMarkup(
@@ -178,7 +179,7 @@ def get_admin_list_keyboard(
             keyboard.append(nav_row)
 
     keyboard.append([
-        KeyboardButton(text="🔙 Back to Admin Management"),
+        KeyboardButton(text="⬅️ Go Back"),
         KeyboardButton(text="🏠 Admin Dashboard"),
     ])
     return ReplyKeyboardMarkup(
@@ -203,7 +204,7 @@ def get_admin_detail_keyboard(
         ])
 
     keyboard.append([
-        KeyboardButton(text="📋 Back to Admin List"),
+        KeyboardButton(text="⬅️ Go Back"),
         KeyboardButton(text="🏠 Admin Dashboard"),
     ])
     return ReplyKeyboardMarkup(
@@ -268,7 +269,7 @@ def get_back_to_dashboard_keyboard() -> ReplyKeyboardMarkup:
     return ReplyKeyboardMarkup(
         keyboard=[
             [
-                KeyboardButton(text="🔙 Back to Admin Management"),
+                KeyboardButton(text="⬅️ Go Back"),
                 KeyboardButton(text="🏠 Admin Dashboard"),
             ]
         ],
@@ -292,7 +293,7 @@ def get_audit_logs_keyboard(
         keyboard.append(nav_row)
 
     keyboard.append([
-        KeyboardButton(text="🔙 Back to Admin Management"),
+        KeyboardButton(text="⬅️ Go Back"),
         KeyboardButton(text="🏠 Admin Dashboard"),
     ])
     return ReplyKeyboardMarkup(
@@ -781,7 +782,7 @@ def get_movie_delete_confirm_keyboard(
     keyboard = [
         [KeyboardButton(text="🗑 CONFIRM DELETE")],
         [
-            KeyboardButton(text="🔙 BACK"),
+            KeyboardButton(text="⬅️ Go Back"),
             KeyboardButton(text="❌ CANCEL"),
         ],
     ]
@@ -792,7 +793,7 @@ def get_movie_delete_success_keyboard() -> ReplyKeyboardMarkup:
     """Post-deletion reply keyboard offering to delete another movie or return to dashboard."""
     keyboard = [
         [KeyboardButton(text="🗑 DELETE ANOTHER MOVIE")],
-        [KeyboardButton(text="🏠 ADMIN DASHBOARD")],
+        [KeyboardButton(text="🏠 Admin Dashboard")],
     ]
     return ReplyKeyboardMarkup(keyboard=keyboard, resize_keyboard=True)
 
@@ -946,7 +947,7 @@ def get_reject_confirmation_keyboard() -> ReplyKeyboardMarkup:
     """Workflow D reply keyboard confirming upload rejection."""
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="❌ Confirm Rejection"), KeyboardButton(text="↩️ Go Back")],
+            [KeyboardButton(text="❌ Confirm Rejection"), KeyboardButton(text="⬅️ Go Back")],
         ],
         resize_keyboard=True,
         one_time_keyboard=True,
@@ -955,11 +956,14 @@ def get_reject_confirmation_keyboard() -> ReplyKeyboardMarkup:
 
 def get_pending_group_selection_keyboard(
     group_labels: Sequence[str],
-    cancel_text: str = "🔙 Back to Admin Dashboard",
+    cancel_text: str = "⬅️ Go Back",
 ) -> ReplyKeyboardMarkup:
     """Reply keyboard for choosing a pending upload group."""
     rows: list[list[KeyboardButton]] = [[KeyboardButton(text=lbl)] for lbl in group_labels[:10]]
-    rows.append([KeyboardButton(text=cancel_text)])
+    if cancel_text == "⬅️ Go Back":
+        rows.append([KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="🏠 Admin Dashboard")])
+    else:
+        rows.append([KeyboardButton(text=cancel_text), KeyboardButton(text="🏠 Admin Dashboard")])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
@@ -982,7 +986,7 @@ def get_admin_request_list_keyboard(
             nav.append(KeyboardButton(text="➡️ Next Page"))
         if nav:
             rows.append(nav)
-    rows.append([KeyboardButton(text="🔙 Back to Admin Dashboard")])
+    rows.append([KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="🏠 Admin Dashboard")])
     return ReplyKeyboardMarkup(
         keyboard=rows,
         resize_keyboard=True,
@@ -997,7 +1001,7 @@ def get_admin_request_detail_keyboard() -> ReplyKeyboardMarkup:
         keyboard=[
             [KeyboardButton(text="🎉 Mark Completed"), KeyboardButton(text="✅ Approve Request")],
             [KeyboardButton(text="❌ Reject Request")],
-            [KeyboardButton(text="⬅️ Back to Requests"), KeyboardButton(text="🏠 Admin Dashboard")],
+            [KeyboardButton(text="⬅️ Go Back"), KeyboardButton(text="🏠 Admin Dashboard")],
         ],
         resize_keyboard=True,
         is_persistent=True,

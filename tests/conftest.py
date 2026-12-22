@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pytest
+from mongomock_motor import AsyncMongoMockClient
 
 VALID_ENV: dict[str, str] = {
     "BOT_TOKEN": "123456789:AAE_example_bot_token_value_0123456789",
@@ -25,6 +26,29 @@ def valid_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
     get_settings_clear_cache()
     yield VALID_ENV
     get_settings_clear_cache()
+
+
+@pytest.fixture(autouse=True)
+def mongomock_db(monkeypatch: pytest.MonkeyPatch):
+    """Provide an isolated in-memory MongoDB database for every test.
+
+    Tests that explicitly patch ``db_connection._database`` or ``get_database``
+    continue to override this cleanly.
+    """
+    from app.database import connection as db_connection
+    from app.services import admin_service, catalogue_service, subscription_service
+
+    client = AsyncMongoMockClient()
+    db = client["testdb"]
+    monkeypatch.setattr(db_connection, "_client", client)
+    monkeypatch.setattr(db_connection, "_database", db)
+    admin_service.invalidate_menu_admin_cache()
+    catalogue_service.clear_catalogue_cache()
+    subscription_service.invalidate_fsub_config_cache()
+    yield db
+    admin_service.invalidate_menu_admin_cache()
+    catalogue_service.clear_catalogue_cache()
+    subscription_service.invalidate_fsub_config_cache()
 
 
 def get_settings_clear_cache() -> None:

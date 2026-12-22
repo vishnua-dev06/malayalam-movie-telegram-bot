@@ -1,6 +1,9 @@
 """Handler registry — every router registered in priority order."""
 
-from aiogram import Router
+from aiogram import F, Router
+from aiogram.filters import Command, StateFilter
+from aiogram.fsm.context import FSMContext
+from aiogram.types import Message
 
 from app.handlers import (
     admin,
@@ -16,9 +19,97 @@ from app.handlers import (
     movie_request,
     movies,
     subscription,
+    wizard_escape,
     years,
 )
+from app.keyboards.navigation import (
+    BTN_ADD_MOVIE,
+    BTN_ADMIN_DASHBOARD,
+    BTN_ADMIN_MANAGEMENT,
+    BTN_ADMIN_PANEL,
+    BTN_BACK_ADMIN_DASHBOARD,
+    BTN_DELETE_MOVIE,
+    BTN_EDIT_MOVIE,
+    BTN_MOVIE_MANAGEMENT,
+    BTN_MOVIE_REQUESTS_ADMIN,
+    BTN_STATISTICS,
+    BTN_USER_MENU,
+)
 from app.middlewares import ForceSubscribeMiddleware
+
+_ADMIN_ONLY_COMMANDS = (
+    "admin",
+    "addmovie",
+    "editmovie",
+    "deletemovie",
+    "logchannel",
+    "setcaption",
+    "endcaption",
+    "clone",
+    "clones",
+    "cloneactivate",
+    "clonestop",
+    "fsub1",
+    "fsub2",
+    "2sub1",
+    "2sub2",
+    "setcount1",
+    "setcount2",
+    "unfsub1",
+    "unfsub2",
+    "fsubstatus",
+    "fsubqueue",
+)
+
+_ADMIN_ONLY_BUTTONS = frozenset({
+    BTN_ADMIN_PANEL,
+    BTN_ADD_MOVIE,
+    BTN_EDIT_MOVIE,
+    BTN_DELETE_MOVIE,
+    BTN_MOVIE_MANAGEMENT,
+    "🎬 Movie Management",
+    BTN_MOVIE_REQUESTS_ADMIN,
+    BTN_ADMIN_MANAGEMENT,
+    BTN_STATISTICS,
+    BTN_USER_MENU,
+    BTN_BACK_ADMIN_DASHBOARD,
+    BTN_ADMIN_DASHBOARD,
+    "🏠 Admin Dashboard",
+    "📥 Pending Uploads",
+    "📋 Admin List",
+    "📜 Audit Logs",
+    "⚙️ Settings",
+    "✅ Confirm Existing Movie",
+    "🔍 Review Movie",
+    "➕ Add as New Movie",
+    "✏️ Edit Movie Details",
+    "🔍 Select Existing Movie",
+    "❌ Reject Upload",
+    "🗑 CONFIRM DELETE",
+    "🗑 DELETE ANOTHER MOVIE",
+})
+
+_PUBLIC_UNAVAILABLE_TEXT = "This option is not available in this bot."
+
+
+def _build_public_admin_guard_router() -> Router:
+    """Catch admin-only buttons/commands in public/clone mode without exposing admin logic."""
+    guard = Router(name="public_admin_guard")
+
+    async def _reject_admin_action(message: Message, state: FSMContext) -> None:
+        await menu.return_to_main_menu(message, state, text=_PUBLIC_UNAVAILABLE_TEXT)
+
+    guard.message.register(
+        _reject_admin_action,
+        StateFilter("*"),
+        Command(*_ADMIN_ONLY_COMMANDS),
+    )
+    guard.message.register(
+        _reject_admin_action,
+        StateFilter("*"),
+        F.text.in_(_ADMIN_ONLY_BUTTONS),
+    )
+    return guard
 
 
 def setup_routers() -> Router:
@@ -40,6 +131,9 @@ def setup_routers() -> Router:
         admin_runtime.router,
         admin_runtime.broadcast_router,
         admin.router,
+        wizard_escape.build_wizard_escape_router(
+            allow_admin=True, allow_public_menu=True
+        ),
         admin_pending_approval.router,
         admin_movie.router,
         admin_movie_edit.router,
@@ -70,6 +164,12 @@ def setup_public_routers() -> Router:
     """Build routes served by the public bot process."""
     _attach_fsub_middleware()
     root = Router(name="public")
+    root.include_router(_build_public_admin_guard_router())
+    root.include_router(
+        wizard_escape.build_wizard_escape_router(
+            allow_admin=False, allow_public_menu=True
+        )
+    )
     for child in (
         subscription.router, movie_request.router, basic.router, basic.ping_router,
         admin_runtime.clone_status_router, admin_runtime.broadcast_router, menu.router, years.router, movies.router,
@@ -90,6 +190,9 @@ def setup_controller_routers() -> Router:
         admin_runtime.router,
         admin_runtime.broadcast_router,
         admin.router,
+        wizard_escape.build_wizard_escape_router(
+            allow_admin=True, allow_public_menu=False
+        ),
         admin_pending_approval.router,
         admin_movie.router,
         admin_movie_edit.router,

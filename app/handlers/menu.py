@@ -293,7 +293,9 @@ async def menu_unrecognized_input(message: Message, state: FSMContext) -> None:
     text = (message.text or "").strip()
     if not text or text.startswith("/"):
         return
-    if text.startswith(("📅 ", "🎬 ")) and text not in {BTN_MALAYALAM_LATEST, BTN_MALAYALAM_DUBBED}:
+    if text.startswith("📅 "):
+        prompt = "That menu expired, please choose a category again."
+    elif text.startswith("🎬 ") and text not in {BTN_MALAYALAM_LATEST, BTN_MALAYALAM_DUBBED}:
         prompt = "⚠️ That menu button expired. Please select a category below to browse again."
     else:
         prompt = "Please use the menu buttons to browse movies. Typing a movie title is not supported."

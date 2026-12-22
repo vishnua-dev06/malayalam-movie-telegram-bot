@@ -417,7 +417,7 @@ async def process_delete_new_search(message: Message, state: FSMContext) -> None
         await message.answer(prompt_text, reply_markup=get_movie_delete_search_keyboard())
 
 
-@router.message(MovieDeleteStates.confirming, F.text == BTN_BACK)
+@router.message(MovieDeleteStates.confirming, F.text.in_({BTN_BACK, "⬅️ Go Back"}))
 async def process_delete_back_search(message: Message, state: FSMContext) -> None:
     """Return to movie selection list from confirmation preview, preserving state."""
     data = await state.get_data()

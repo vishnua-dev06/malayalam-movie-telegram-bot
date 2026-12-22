@@ -84,13 +84,14 @@ def test_dashboard_keyboard_does_not_disturb_existing_buttons():
 
 
 def test_movie_management_keyboard_has_edit_movie():
-    """Movie management sub-menu has both Add Movie and Edit Movie."""
+    """Movie management sub-menu has Add Movie, Edit Movie, Go Back, and Admin Dashboard."""
     kb = get_movie_management_keyboard()
     assert isinstance(kb, ReplyKeyboardMarkup)
     texts = [btn.text for row in kb.keyboard for btn in row]
     assert "🎬 Add Movie" in texts
     assert "✏️ Edit Movie" in texts
-    assert "🔙 Back to Admin Dashboard" in texts
+    assert "⬅️ Go Back" in texts
+    assert "🏠 Admin Dashboard" in texts
 
 
 def test_edit_keyboards_structure():

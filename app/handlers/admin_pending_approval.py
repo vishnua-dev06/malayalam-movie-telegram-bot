@@ -463,7 +463,7 @@ async def handle_select_pending_group(message: Message, state: FSMContext) -> No
             await state.clear()
             return
 
-        if text in {"🔙 Back to Admin Dashboard", "⬅️ Cancel", "❌ Cancel"}:
+        if text in {"🔙 Back to Admin Dashboard", "🏠 Admin Dashboard", "🏠 ADMIN DASHBOARD", "⬅️ Go Back", "⬅️ Cancel", "❌ Cancel"}:
             await _cancel_to_dashboard(message, state, admin)
             return
 
@@ -1038,7 +1038,7 @@ async def handle_confirm_rejection(message: Message, state: FSMContext) -> None:
         data = await state.get_data()
         token = data.get("pending_group_token", "")
 
-        if text in {"↩️ Go Back", "⬅️ Cancel", "❌ Cancel"}:
+        if text in {"↩️ Go Back", "⬅️ Go Back", "⬅️ Cancel", "❌ Cancel"}:
             groups = await pending_approval_service.get_pending_approval_groups(session, limit=25)
             grp = next((g for g in groups if g.group_token == token), None)
             if grp is None:

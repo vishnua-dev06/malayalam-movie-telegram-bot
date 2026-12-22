@@ -1,4 +1,4 @@
-"""Year menu keyboard — Reply Keyboard with Go Back & Home rows at top and bottom."""
+"""Year menu keyboard — Reply Keyboard with a single Go Back & Main Menu row at the bottom."""
 
 from __future__ import annotations
 
@@ -33,10 +33,9 @@ def get_year_keyboard(
     """Create ReplyKeyboardMarkup for year selection.
 
     Layout:
-    - First row: [⬅️ Go Back] [🏠 Main Menu]
-    - Middle rows: Years in 3-column rows
+    - Year rows: Years in 3-column rows
     - Pagination row (if >1 page): [⬅️ Previous Page] / [➡️ Next Page]
-    - Final row: [⬅️ Go Back] [🏠 Main Menu]
+    - Single navigation row at bottom: [⬅️ Go Back] [🏠 Main Menu]
     """
     total_pages = max(1, (len(years) + page_size - 1) // page_size)
     page = max(1, min(page, total_pages))
@@ -45,8 +44,7 @@ def get_year_keyboard(
     end = start + page_size
     page_years = years[start:end]
 
-    nav_row = [KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)]
-    keyboard: list[list[KeyboardButton]] = [list(nav_row)]
+    keyboard: list[list[KeyboardButton]] = []
 
     row: list[KeyboardButton] = []
     for i, year in enumerate(page_years):
@@ -64,7 +62,7 @@ def get_year_keyboard(
         if pagination_row:
             keyboard.append(pagination_row)
 
-    keyboard.append(list(nav_row))
+    keyboard.append([KeyboardButton(text=BTN_GO_BACK), KeyboardButton(text=BTN_MAIN_MENU)])
 
     return ReplyKeyboardMarkup(
         keyboard=keyboard,

@@ -34,6 +34,7 @@ async def show_years(
     state: FSMContext,
     page: int = 1,
     nav: NavigationContext | None = None,
+    notice: str | None = None,
 ) -> None:
     """Show available release years for the selected category using Reply Keyboard."""
     if nav is None:
@@ -120,6 +121,8 @@ async def show_years(
             f"📅 <b>{category_display}</b>\n\n"
             f"Select a release year (Page {page}/{total_pages}):"
         )
+    if notice:
+        header = f"{notice}\n\n{header}"
 
     await message.answer(
         header,
@@ -177,8 +180,13 @@ async def handle_year_selection(message: Message, state: FSMContext) -> None:
             selected_year = yr_val
 
     if selected_year is None:
-        await message.answer("⚠️ Please select a valid year from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
-        await show_years(message, state, page=nav.page, nav=nav)
+        await show_years(
+            message,
+            state,
+            page=nav.page,
+            nav=nav,
+            notice="⚠️ Please select a valid year from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.",
+        )
         return
 
     nav.current_state = "browsing_movies"
