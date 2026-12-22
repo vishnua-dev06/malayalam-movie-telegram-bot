@@ -164,6 +164,9 @@ def build_wizard_escape_router(
     async def handle_wizard_slash_command(
         message: Message, state: FSMContext
     ) -> None:
+        from app.handlers import admin_movie
+
+        admin_movie.cancel_pending_upload_summary(message)
         cmd = _extract_command(message.text)
         prev_state = await state.get_state()
         logger.info(
@@ -245,6 +248,9 @@ def build_wizard_escape_router(
         async def handle_wizard_public_menu_button(
             message: Message, state: FSMContext
         ) -> None:
+            from app.handlers import admin_movie
+
+            admin_movie.cancel_pending_upload_summary(message)
             btn = (message.text or "").strip()
             prev_state = await state.get_state()
             logger.info(
@@ -277,6 +283,9 @@ def build_wizard_escape_router(
         async def handle_wizard_admin_button(
             message: Message, state: FSMContext
         ) -> None:
+            from app.handlers import admin_movie
+
+            admin_movie.cancel_pending_upload_summary(message)
             btn = (message.text or "").strip()
             prev_state = await state.get_state()
             logger.info(

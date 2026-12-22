@@ -54,7 +54,9 @@ def _make_admin_msg(text: str | None = None, user_id: int = 7412083181) -> Messa
 async def test_add_movie_upload_three_files_continuously_no_label_step(
     memory_fsm_context: FSMContext,
 ):
-    """Upload screen -> photo poster + 3 files continuously (no label prompt) -> DONE."""
+    """Upload screen -> photo poster + 3 files continuously (no label prompt) -> debounced summary -> DONE."""
+    import asyncio
+    from app.handlers import admin_movie
     from app.handlers.admin_movie import (
         done_movie_files,
         process_movie_file_upload,
@@ -72,6 +74,7 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
 
     with patch("app.handlers.admin_movie.guard_admin", return_value=admin), \
          patch("app.handlers.admin_movie.get_settings", return_value=fake_settings), \
+         patch("app.handlers.admin_movie.SUMMARY_DEBOUNCE_SECONDS", 0.05), \
          patch("app.handlers.admin_movie.get_session") as mock_get_session:
         @asynccontextmanager
         async def fake_get_session():
@@ -131,9 +134,10 @@ async def test_add_movie_upload_three_files_continuously_no_label_step(
         await process_movie_file_upload(msg_f3, memory_fsm_context)
         assert await memory_fsm_context.get_state() == MovieAddStates.waiting_for_files.state
 
-        # Verify summary & keyboard
+        # Wait for debounced summary
+        await asyncio.sleep(0.15)
         summary_text = msg_f3.answer.call_args[0][0]
-        assert "Files Uploaded: 3" in summary_text
+        assert "Total Files:</b> 3" in summary_text
         assert "Movie.720p.mp4" in summary_text
         assert "Director Cut" in summary_text
         assert "File 3" in summary_text

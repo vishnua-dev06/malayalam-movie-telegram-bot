@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import html
+from pathlib import Path
 
 from aiogram import F, Router
 from aiogram.filters import Command, CommandStart, StateFilter
 from aiogram.fsm.context import FSMContext
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import CallbackQuery, FSInputFile, Message
 
 from app.core.logging import get_logger
 from app.database import connection as db_connection
@@ -37,6 +38,9 @@ from app.states.catalogue import CatalogueStates, NavigationContext
 
 logger = get_logger(__name__)
 router = Router(name="menu")
+
+START_BANNER_PATH = Path(__file__).resolve().parent.parent / "assets" / "start_banner.jpg"
+_start_banner_file_ids: dict[int, str] = {}
 
 DOWNLOAD_TUTORIAL_TEXT = (
     "<blockquote>"
@@ -101,6 +105,48 @@ def build_start_welcome_text(first_name: str | None) -> str:
     )
 
 
+async def _send_start_welcome(message: Message) -> None:
+    """Send the /start welcome banner image with inline buttons, falling back to text."""
+    welcome_text = build_start_welcome_text(
+        message.from_user.first_name if message.from_user else None
+    )
+    markup = get_start_inline_keyboard()
+    bot = getattr(message, "bot", None)
+    bot_id = getattr(bot, "id", None) if bot is not None else None
+    cached_file_id = _start_banner_file_ids.get(bot_id) if isinstance(bot_id, int) else None
+
+    if cached_file_id:
+        try:
+            await message.answer_photo(
+                photo=cached_file_id,
+                caption=welcome_text,
+                reply_markup=markup,
+            )
+            return
+        except Exception as exc:
+            logger.warning("Cached /start banner file_id failed, re-uploading: %s", exc)
+            _start_banner_file_ids.pop(bot_id, None)
+
+    if START_BANNER_PATH.is_file():
+        try:
+            sent = await message.answer_photo(
+                photo=FSInputFile(START_BANNER_PATH),
+                caption=welcome_text,
+                reply_markup=markup,
+            )
+            photos = getattr(sent, "photo", None)
+            if isinstance(bot_id, int) and photos:
+                _start_banner_file_ids[bot_id] = photos[-1].file_id
+            return
+        except Exception as exc:
+            logger.warning("Failed sending /start banner image, falling back to text: %s", exc)
+
+    await message.answer(
+        welcome_text,
+        reply_markup=markup,
+    )
+
+
 @router.message(CommandStart())
 async def cmd_start(message: Message, state: FSMContext) -> None:
     if message.from_user is None:
@@ -111,10 +157,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
     await state.update_data(NavigationContext().to_dict())
     await state.set_state(CatalogueStates.MAIN_MENU)
 
-    await message.answer(
-        build_start_welcome_text(message.from_user.first_name),
-        reply_markup=get_start_inline_keyboard(),
-    )
+    await _send_start_welcome(message)
     await message.answer(
         "🏠 <b>Main Menu</b>\nUse the keyboard below anytime to navigate.",
         reply_markup=get_main_menu_keyboard(is_admin=is_adm),
