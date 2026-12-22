@@ -71,6 +71,7 @@ async def test_start_sends_inline_welcome_and_reply_keyboard():
             await dp.feed_update(bot, _make_msg(1001, "/start", 1))
 
             assert len(sent) == 2
+            assert sent[0]["method"] == "SendPhoto"
             assert isinstance(sent[0]["reply_markup"], InlineKeyboardMarkup)
             assert "Hello, Tester!" in sent[0]["text"]
             assert isinstance(sent[1]["reply_markup"], ReplyKeyboardMarkup)
@@ -80,6 +81,14 @@ async def test_start_sends_inline_welcome_and_reply_keyboard():
             assert BTN_MOVIE_REQUEST in btn_texts
     finally:
         _detach_routers(root)
+
+
+def test_start_banner_asset_exists_and_caption_fits_limit():
+    from app.handlers.menu import START_BANNER_PATH
+
+    assert START_BANNER_PATH.is_file()
+    assert START_BANNER_PATH.stat().st_size > 0
+    assert len(build_start_welcome_text("A" * 64)) <= 1024
 
 
 @pytest.mark.asyncio
