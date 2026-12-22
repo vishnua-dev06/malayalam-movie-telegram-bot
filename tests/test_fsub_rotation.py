@@ -1,4 +1,4 @@
-"""Regression coverage for request-count FSub fallback rotation."""
+"""Regression coverage for request-count FSub fallback rotation using MongoDB."""
 
 from __future__ import annotations
 
@@ -6,55 +6,45 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from app.database.models.settings import Setting
+from app.database.connection import get_session
 from app.services.subscription_service import maybe_rotate_fsub_channel
 
 
-class ScalarRows:
-    def __init__(self, rows):
-        self.rows = rows
-
-    def scalars(self):
-        return self
-
-    def all(self):
-        return self.rows
-
-
-class RotationSession:
-    def __init__(self, settings):
-        self.settings = {row.key: row for row in settings}
-
-    async def execute(self, statement):
-        return ScalarRows(list(self.settings.values()))
-
-    async def scalar(self, statement):
-        return 2
-
-    def add(self, row):
-        self.settings[row.key] = row
-
-
 @pytest.mark.asyncio
-async def test_threshold_promotes_fallback_only_for_matching_active_channel():
+async def test_threshold_promotes_fallback_only_for_matching_active_channel(mongomock_db):
     slot = 1
     since = datetime.now(timezone.utc) - timedelta(days=1)
-    session = RotationSession(
+    settings_docs = [
+        ("fsub_channel_1_id", "-1001"),
+        ("fsub_channel_1_title", "Primary"),
+        ("fsub_channel_1_url", "https://t.me/primary"),
+        ("fsub_channel_1_secondary_id", "-1002"),
+        ("fsub_channel_1_secondary_title", "Backup"),
+        ("fsub_channel_1_secondary_url", "https://t.me/backup"),
+        ("fsub_channel_1_request_threshold", "2"),
+        ("fsub_channel_1_configured_at", since.isoformat()),
+    ]
+    await mongomock_db.settings.insert_many(
+        [{"key": k, "value": v} for k, v in settings_docs]
+    )
+    # Seed 2 confirmed join requests for -1001 since configured_at
+    now = datetime.now(timezone.utc)
+    await mongomock_db.user_fsub_status.insert_many(
         [
-            Setting(key="fsub_channel_1_id", value="-1001"),
-            Setting(key="fsub_channel_1_title", value="Primary"),
-            Setting(key="fsub_channel_1_url", value="https://t.me/primary"),
-            Setting(key="fsub_channel_1_secondary_id", value="-1002"),
-            Setting(key="fsub_channel_1_secondary_title", value="Backup"),
-            Setting(key="fsub_channel_1_secondary_url", value="https://t.me/backup"),
-            Setting(key="fsub_channel_1_request_threshold", value="2"),
-            Setting(key="fsub_channel_1_configured_at", value=since.isoformat()),
+            {"telegram_id": 101, "channel_id": -1001, "status": "CONFIRMED", "updated_at": now},
+            {"telegram_id": 102, "channel_id": -1001, "status": "CONFIRMED", "updated_at": now},
         ]
     )
 
-    assert not await maybe_rotate_fsub_channel(session, slot, -1009)
-    assert session.settings["fsub_channel_1_id"].value == "-1001"
-    assert await maybe_rotate_fsub_channel(session, slot, -1001)
-    assert session.settings["fsub_channel_1_id"].value == "-1002"
-    assert session.settings["fsub_channel_1_title"].value == "Backup"
-    assert session.settings["fsub_channel_1_secondary_id"].value == ""
+    async with get_session() as session:
+        assert not await maybe_rotate_fsub_channel(session, slot, -1009)
+        doc = await mongomock_db.settings.find_one({"key": "fsub_channel_1_id"})
+        assert doc["value"] == "-1001"
+
+        assert await maybe_rotate_fsub_channel(session, slot, -1001)
+        doc_id = await mongomock_db.settings.find_one({"key": "fsub_channel_1_id"})
+        doc_title = await mongomock_db.settings.find_one({"key": "fsub_channel_1_title"})
+        doc_sec = await mongomock_db.settings.find_one({"key": "fsub_channel_1_secondary_id"})
+        assert doc_id["value"] == "-1002"
+        assert doc_title["value"] == "Backup"
+        assert doc_sec["value"] == ""

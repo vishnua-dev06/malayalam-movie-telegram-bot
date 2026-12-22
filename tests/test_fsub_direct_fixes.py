@@ -130,4 +130,4 @@ async def test_fsub_prompt_explains_automatic_continuation():
     ch = FSubChannel(slot=1, channel_id=-100111, title="Channel", invite_url="https://t.me/example")
     prompt = build_fsub_prompt_text([ch])
     assert "automatically" in prompt.lower()
-    assert "continue" not in prompt.lower() or "automatically continue" in prompt.lower()
+    assert "action continues after" in prompt.lower()

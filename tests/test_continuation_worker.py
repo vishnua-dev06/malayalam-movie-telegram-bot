@@ -1,35 +1,24 @@
-"""Regression coverage for durable FSub continuation jobs."""
+"""Regression coverage for durable MongoDB FSub continuation jobs and outbox."""
 
 from __future__ import annotations
 
 import asyncio
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy.dialects import postgresql
 
-from app.database.models.fsub import FSubContinuationJob, FSubOutbox
+from app.database.connection import get_session
 from app.services.fsub_request_service import (
     claim_continuation_job,
     create_continuation_job,
+    create_outbox_item,
     mark_continuation_failed,
+    mark_outbox_processed,
     recover_abandoned_continuation_jobs,
 )
 from app.services.fsub_worker import wake_continuation_worker
-
-
-class _Rows:
-    def __init__(self, row=None, rowcount=1):
-        self.row = row
-        self.rowcount = rowcount
-
-    def mappings(self):
-        return self
-
-    def first(self):
-        return self.row
 
 
 def test_join_request_can_wake_worker_without_waiting_for_poll_interval():
@@ -40,133 +29,131 @@ def test_join_request_can_wake_worker_without_waiting_for_poll_interval():
     assert event.is_set()
 
 
-def test_orm_models_match_migration_015_columns_and_indexes():
-    job = FSubContinuationJob.__table__
-    outbox = FSubOutbox.__table__
+@pytest.mark.asyncio
+async def test_job_creation_starts_ready_and_is_idempotent(mongomock_db):
+    async with get_session() as session:
+        job_id = await create_continuation_job(
+            session, 42, "session-1", {"text": "Premalu"}, {-100123}, commit=False
+        )
+        # Calling again for the same (telegram_id, session_id) returns same job_id
+        same_job_id = await create_continuation_job(
+            session, 42, "session-1", {"text": "Premalu"}, {-100123}, commit=False
+        )
 
-    assert list(job.columns.keys()) == [
-        "job_id", "telegram_id", "session_id", "original_request", "channel_ids",
-        "state", "created_at", "claimed_at", "completed_at", "attempts", "max_attempts",
-    ]
-    assert list(outbox.columns.keys()) == [
-        "outbox_id", "telegram_id", "session_id", "original_request", "channel_ids",
-        "state", "created_at", "processed_at", "success",
-    ]
-    assert "ix_fsub_continuation_jobs_state_created" in {i.name for i in job.indexes}
-    assert "ix_fsub_outbox_state_created" in {i.name for i in outbox.indexes}
-    assert job.c.job_id.type.length == 36
-    assert job.c.telegram_id.type.python_type is int
+    assert same_job_id == job_id
+    doc = await mongomock_db.fsub_continuation_jobs.find_one({"job_id": job_id})
+    assert doc is not None
+    assert doc["state"] == "READY"
+    assert doc["claimed_at"] is None
+    assert doc["attempts"] == 0
 
 
 @pytest.mark.asyncio
-async def test_job_creation_starts_ready_and_can_join_callers_transaction():
-    session = AsyncMock()
-    session.add = lambda job: setattr(session, "added_job", job)
+async def test_claim_is_atomic_ready_to_processing(mongomock_db):
+    async with get_session() as session:
+        job_id = await create_continuation_job(
+            session, 42, "session-claim", {"text": "Premalu"}, {-100123}
+        )
+        claimed = await claim_continuation_job(session, job_id)
+        second_claim = await claim_continuation_job(session, job_id)
 
-    job_id = await create_continuation_job(
-        session, 42, "session-1", {"text": "Premalu"}, {-100123}, commit=False
-    )
-
-    assert session.added_job.job_id == job_id
-    assert session.added_job.state == "READY"
-    assert not session.commit.await_count
-
-
-@pytest.mark.asyncio
-async def test_claim_is_a_single_conditional_ready_to_processing_update():
-    result = _Rows({
-        "job_id": "job-1", "telegram_id": 42, "session_id": "session-1",
-        "original_request": '{"text":"Premalu"}', "channel_ids": "[-100123]",
-    })
-    session = AsyncMock()
-    session.execute.return_value = result
-
-    claimed = await claim_continuation_job(session, "job-1")
-
-    sql = str(session.execute.await_args.args[0].compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    ))
-    compact_sql = sql.replace(" ", "")
-    assert "UPDATE fsub_continuation_jobs" in sql
-    assert "state='READY'" in compact_sql
-    assert "claimed_atISNULL" in compact_sql
-    assert "state='PROCESSING'" in compact_sql
+    assert claimed is not None
+    assert claimed["job_id"] == job_id
     assert claimed["original_request"] == {"text": "Premalu"}
     assert claimed["channel_ids"] == {-100123}
-    assert session.commit.await_count == 1
+    # Second claim cannot steal an already-PROCESSING job
+    assert second_claim is None
+
+    doc = await mongomock_db.fsub_continuation_jobs.find_one({"job_id": job_id})
+    assert doc["state"] == "PROCESSING"
+    assert doc["claimed_at"] is not None
+    assert doc["attempts"] == 1
 
 
 @pytest.mark.asyncio
-async def test_failed_jobs_return_to_ready_until_attempt_limit():
-    session = AsyncMock()
-    session.execute.return_value = _Rows(rowcount=1)
+async def test_failed_jobs_return_to_ready_until_attempt_limit(mongomock_db):
+    async with get_session() as session:
+        job_id = await create_continuation_job(
+            session, 42, "session-retry", {"text": "Premalu"}, {-100123}
+        )
+        # Attempt 1 -> fail with retry -> returns to READY
+        assert await claim_continuation_job(session, job_id) is not None
+        assert await mark_continuation_failed(session, job_id, retry=True)
+        doc = await mongomock_db.fsub_continuation_jobs.find_one({"job_id": job_id})
+        assert doc["state"] == "READY"
+        assert doc["claimed_at"] is None
 
-    assert await mark_continuation_failed(session, "job-1", retry=True)
-    sql = str(session.execute.await_args.args[0].compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    ))
-    assert "state = 'PROCESSING'" in sql
-    assert "max_attempts" in sql
-    assert "READY" in sql and "FAILED" in sql
-    assert "claimed_at=NULL" in sql.replace(" ", "")
+        # Burn remaining attempts up to max_attempts (3)
+        assert await claim_continuation_job(session, job_id) is not None
+        assert await mark_continuation_failed(session, job_id, retry=True)
+        assert await claim_continuation_job(session, job_id) is not None
+        assert await mark_continuation_failed(session, job_id, retry=True)
 
-
-@pytest.mark.asyncio
-async def test_outbox_item_matches_pending_migration_lifecycle():
-    from app.services.fsub_request_service import create_outbox_item, mark_outbox_processed
-
-    session = AsyncMock()
-    session.add = lambda item: setattr(session, "added_item", item)
-    item_id = await create_outbox_item(
-        session, 42, "session-1", {"text": "Premalu"}, {-100123}, commit=False
-    )
-    assert session.added_item.outbox_id == item_id
-    assert session.added_item.state == "PENDING"
-    assert session.added_item.original_request == '{"text": "Premalu"}'
-
-    session.execute.return_value = _Rows(rowcount=1)
-    assert await mark_outbox_processed(session, item_id)
-    sql = str(session.execute.await_args.args[0].compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    ))
-    assert "PROCESSED" in sql and "success=true" in sql.replace(" ", "").lower()
+    doc = await mongomock_db.fsub_continuation_jobs.find_one({"job_id": job_id})
+    assert doc["state"] == "FAILED"
+    assert doc["attempts"] == 3
 
 
 @pytest.mark.asyncio
-async def test_expired_processing_lease_is_released_for_retry():
-    session = AsyncMock()
-    session.execute.return_value = _Rows(rowcount=1)
+async def test_outbox_item_lifecycle_in_mongodb(mongomock_db):
+    async with get_session() as session:
+        item_id = await create_outbox_item(
+            session, 42, "session-outbox", {"text": "Premalu"}, {-100123}, commit=False
+        )
+        doc = await mongomock_db.fsub_outbox.find_one({"outbox_id": item_id})
+        assert doc is not None
+        assert doc["state"] == "PENDING"
+        assert doc["original_request"] == '{"text": "Premalu"}'
 
-    count = await recover_abandoned_continuation_jobs(session, lease=timedelta(seconds=30))
+        assert await mark_outbox_processed(session, item_id)
 
-    sql = str(session.execute.await_args.args[0].compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    ))
-    assert count == 1
-    assert "state = 'PROCESSING'" in sql
-    assert "claimed_at <=" in sql
-    assert "READY" in sql and "FAILED" in sql
-    assert session.commit.await_count == 1
+    doc = await mongomock_db.fsub_outbox.find_one({"outbox_id": item_id})
+    assert doc["state"] == "PROCESSED"
+    assert doc["success"] is True
 
 
 @pytest.mark.asyncio
-async def test_plain_movie_query_is_routed_to_existing_search_handler():
+async def test_expired_processing_lease_is_released_for_retry(mongomock_db):
+    async with get_session() as session:
+        job_id = await create_continuation_job(
+            session, 42, "session-lease", {"text": "Premalu"}, {-100123}
+        )
+        await claim_continuation_job(session, job_id)
+        # Age claimed_at past the 30s lease
+        expired_time = datetime.now(UTC) - timedelta(seconds=60)
+        await mongomock_db.fsub_continuation_jobs.update_one(
+            {"job_id": job_id}, {"$set": {"claimed_at": expired_time}}
+        )
+        recovered = await recover_abandoned_continuation_jobs(
+            session, lease=timedelta(seconds=30)
+        )
+
+    assert recovered == 1
+    doc = await mongomock_db.fsub_continuation_jobs.find_one({"job_id": job_id})
+    assert doc["state"] == "READY"
+    assert doc["claimed_at"] is None
+
+
+@pytest.mark.asyncio
+async def test_plain_movie_query_routes_to_menu_unrecognized_input(mongomock_db):
+    """Replacement for removed _handle_text_movie_search: free-text resumes to menu_unrecognized_input."""
     from aiogram import Bot
     from aiogram.fsm.storage.memory import MemoryStorage
 
-    from app.handlers import subscription
+    from app.handlers import menu, subscription
 
     bot = Bot(token="123456789:AAE_example_bot_token_value_0123456789")
     bot.send_message = AsyncMock()
     bot._fsub_storage = MemoryStorage()
 
     with pytest.MonkeyPatch.context() as mp:
-        resume_search = AsyncMock()
-        mp.setattr(subscription, "_handle_text_movie_search", resume_search)
-        await subscription._resume_user_request(bot, 42, {"text": "Premalu", "message_id": 17})
+        unrecognized = AsyncMock()
+        mp.setattr(menu, "menu_unrecognized_input", unrecognized)
+        await subscription._resume_user_request(
+            bot, 42, {"text": "Premalu", "message_id": 17}
+        )
 
-    assert resume_search.await_count == 1
-    resumed_message, resumed_fsm, query = resume_search.await_args.args
+    assert unrecognized.await_count == 1
+    resumed_message, _resumed_fsm = unrecognized.await_args.args
     assert resumed_message.text == "Premalu"
-    assert query == "Premalu"
     await bot.session.close()
