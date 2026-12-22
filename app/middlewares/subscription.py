@@ -13,12 +13,22 @@ from app.handlers.subscription import send_fsub_prompt
 
 logger = get_logger(__name__)
 _EXEMPT = (
-    "/start", "/menu", "/health", "/ping", "/admin", "/fsub1", "/fsub2",
+    "/start", "/menu", "/health", "/ping", "/admin", "/addmovie", "/editmovie",
+    "/deletemovie", "/cancel", "/clone", "/clones", "/cloneactivate", "/clonestop",
+    "/fsub1", "/fsub2", "/2sub1", "/2sub2", "/setcount1", "/setcount2",
     "/unfsub1", "/unfsub2", "/fsubstatus", "/fsubqueue", "/logchannel",
     "/setcaption", "/endcaption", "/broadcast", "/broadcast_pause",
     "/broadcast_resume", "/broadcast_cancel", "/broadcast_status", "/setskip",
 )
-_ADMIN_STATES = ("AdminMovieRequestStates:", "AdminMgmtStates:", "PendingApprovalStates:", "AdminMovieStates:", "AdminMovieEditStates:", "AdminMovieDeleteStates:")
+_ADMIN_STATES = (
+    "AdminMovieRequestStates:",
+    "AdminMgmtStates:",
+    "PendingApprovalStates:",
+    "MovieAddStates:",
+    "MovieEditStates:",
+    "MovieDeleteStates:",
+    "CloneRegistration:",
+)
 
 class ForceSubscribeMiddleware(BaseMiddleware):
     async def __call__(self, handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]], event: TelegramObject, data: dict[str, Any]) -> Any:

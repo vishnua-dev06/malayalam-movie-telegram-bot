@@ -159,8 +159,18 @@ async def handle_year_selection(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     nav = NavigationContext.from_dict(data)
 
+    if not nav.category_id:
+        from app.handlers.menu import return_to_main_menu
+
+        await return_to_main_menu(
+            message,
+            state,
+            text="⚠️ Session expired. Please select a category from the Main Menu:",
+        )
+        return
+
     selected_year = nav.displayed_years.get(text)
-    if selected_year is None and text.isdigit():
+    if selected_year is None and text.isascii() and text.isdigit():
         # Allow typing a 4-digit year directly if it's currently displayed
         yr_val = int(text)
         if yr_val in nav.displayed_years.values():
@@ -168,7 +178,7 @@ async def handle_year_selection(message: Message, state: FSMContext) -> None:
 
     if selected_year is None:
         await message.answer("⚠️ Please select a valid year from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
-        await show_years(message, state, page=nav.page)
+        await show_years(message, state, page=nav.page, nav=nav)
         return
 
     nav.current_state = "browsing_movies"

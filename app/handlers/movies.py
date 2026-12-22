@@ -20,6 +20,7 @@ from app.keyboards.navigation import (
     BTN_MAIN_MENU,
     BTN_NEXT_PAGE,
     BTN_PREV_PAGE,
+    get_go_back_keyboard,
 )
 from app.services.catalogue_service import (
     get_catalogue_display_settings,
@@ -125,6 +126,7 @@ async def show_movies(
         )
         await message.answer(
             "⚠️ Unable to load movies right now. Tap ⬅️ Go Back or 🏠 Main Menu to return.",
+            reply_markup=get_go_back_keyboard(),
         )
         return
 
@@ -359,8 +361,17 @@ async def handle_movie_selection(message: Message, state: FSMContext) -> None:
 
     movie_id = nav.displayed_movies.get(text)
     if movie_id is None:
+        if not nav.category_id or not nav.year:
+            from app.handlers.menu import return_to_main_menu
+
+            await return_to_main_menu(
+                message,
+                state,
+                text="⚠️ Session expired. Please select a category from the Main Menu:",
+            )
+            return
         await message.answer("⚠️ Please select a movie from the buttons below, or tap ⬅️ Go Back / 🏠 Main Menu.")
-        await show_movies(message, state, page=nav.page)
+        await show_movies(message, state, page=nav.page, nav=nav)
         return
 
     ok = await deliver_movie_directly(message, state, movie_id, source="category", page=nav.page)

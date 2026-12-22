@@ -44,9 +44,25 @@ ADMIN_LIST_PAGE_SIZE = 8
 # ==============================================================================
 
 
-@router.message(Command("admin"), StateFilter(None, CatalogueStates.MAIN_MENU))
 @router.message(
-    F.text == "🔐 Admin Panel", StateFilter(None, CatalogueStates.MAIN_MENU)
+    Command("admin"),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+    ),
+)
+@router.message(
+    F.text == "🔐 Admin Panel",
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+    ),
 )
 @router.message(
     F.text == "🏠 ADMIN DASHBOARD",
@@ -294,7 +310,7 @@ async def handle_pending_uploads_view(message: Message, state: FSMContext) -> No
     )
 
 
-@router.message(F.text == "🔙 BACK", StateFilter(None))
+@router.message(F.text == "🔙 BACK", StateFilter(None, CatalogueStates.MAIN_MENU))
 async def handle_admin_idle_back(message: Message, state: FSMContext) -> None:
     """Handle BACK button at admin dashboard or idle admin state."""
     async with get_session() as session:

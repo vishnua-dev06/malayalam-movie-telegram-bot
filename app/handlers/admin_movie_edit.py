@@ -49,6 +49,7 @@ from app.keyboards.admin_menu import (
     get_movie_edit_success_keyboard,
 )
 from app.services import audit_service, catalogue_service, movie_admin_service
+from app.states.admin import AdminMgmtStates
 from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieEditStates
 from app.utils.validators import is_valid_release_year
@@ -446,8 +447,28 @@ _LINK_TYPE_TEXT_MAP = {
 # --- Edit Movie Entrypoint ---
 
 
-@router.message(Command("editmovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
-@router.message(F.text == "✏️ Edit Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(
+    Command("editmovie"),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
+@router.message(
+    F.text == "✏️ Edit Movie",
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
 async def start_edit_movie(message: Message, state: FSMContext) -> None:
     """Initiate Edit Movie search workflow."""
     async with get_session() as session:
@@ -577,8 +598,17 @@ async def process_search_query(message: Message, state: FSMContext) -> None:
 async def process_search_pagination(message: Message, state: FSMContext) -> None:
     """Handle pagination across search results."""
     data = await state.get_data()
-    query = data.get("search_query", "")
+    query = (data.get("search_query") or "").strip()
+    if not query:
+        await state.set_state(MovieEditStates.waiting_for_search_query)
+        await message.answer(
+            "⚠️ Search session expired. Please enter the movie title to search again:",
+            reply_markup=get_movie_edit_search_keyboard(),
+        )
+        return
     current_page = data.get("current_page", 1)
+    if not isinstance(current_page, int) or current_page < 1:
+        current_page = 1
     target_page = max(1, current_page - 1) if message.text == "⬅️ Previous" else current_page + 1
     await _send_edit_search_results(message, state, query, page=target_page)
 
@@ -762,6 +792,22 @@ async def keep_edit_title(message: Message, state: FSMContext) -> None:
 async def process_edit_title(message: Message, state: FSMContext) -> None:
     """Process updated movie title with strict validation."""
     clean_title = (message.text or "").strip()
+    if clean_title in {
+        "⬅️ Go Back",
+        "🔙 BACK",
+        "🏠 Main Menu",
+        "🏠 User Menu",
+        "🏠 Admin Dashboard",
+        "🏠 ADMIN DASHBOARD",
+        "🎬 Add Movie",
+        "✏️ Edit Movie",
+        "🗑 Delete Movie",
+    }:
+        await message.answer(
+            "⚠️ That is a menu button, not a movie title. Please enter a valid title or tap Keep Current:",
+            reply_markup=get_movie_edit_field_keyboard("title"),
+        )
+        return
     if not clean_title:
         await message.answer(
             "⚠️ Movie title cannot be empty. Please enter a valid title:",

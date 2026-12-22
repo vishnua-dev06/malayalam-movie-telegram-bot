@@ -119,44 +119,25 @@ def _is_add_movie_action(text: str | None) -> bool:
     norm = _normalize_btn_text(text)
     return norm in {
         "✅ Add Movie",
-        "Add Movie",
         "➕ Add as New Movie",
-        "Add as New Movie",
         "✏️ Edit Movie Details",
-        "Edit Movie Details",
     }
 
 
 def _is_confirm_existing_action(text: str | None) -> bool:
-    norm = _normalize_btn_text(text)
-    return norm in {
-        "✅ Confirm Existing Movie",
-        "Confirm Existing Movie",
-    }
+    return _normalize_btn_text(text) == "✅ Confirm Existing Movie"
 
 
 def _is_review_movie_action(text: str | None) -> bool:
-    norm = _normalize_btn_text(text)
-    return norm in {
-        "🔍 Review Movie",
-        "Review Movie",
-    }
+    return _normalize_btn_text(text) == "🔍 Review Movie"
 
 
 def _is_select_existing_action(text: str | None) -> bool:
-    norm = _normalize_btn_text(text)
-    return norm in {
-        "🔍 Select Existing Movie",
-        "Select Existing Movie",
-    }
+    return _normalize_btn_text(text) == "🔍 Select Existing Movie"
 
 
 def _is_reject_upload_action(text: str | None) -> bool:
-    norm = _normalize_btn_text(text)
-    return norm in {
-        "❌ Reject Upload",
-        "Reject Upload",
-    }
+    return _normalize_btn_text(text) == "❌ Reject Upload"
 
 
 _ACTION_VERBS: dict[str, str] = {

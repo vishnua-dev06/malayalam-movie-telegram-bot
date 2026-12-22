@@ -41,6 +41,7 @@ from app.keyboards.admin_menu import (
     get_movie_skip_cancel_keyboard,
 )
 from app.services import audit_service, catalogue_service, movie_admin_service
+from app.states.admin import AdminMgmtStates
 from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieAddStates
 from app.utils.validators import is_valid_release_year
@@ -418,8 +419,28 @@ _RESERVED_NAV_BUTTONS = frozenset({
 })
 
 
-@router.message(Command("addmovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
-@router.message(F.text == "🎬 Add Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(
+    Command("addmovie"),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
+@router.message(
+    F.text == "🎬 Add Movie",
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
 async def start_add_movie(message: Message, state: FSMContext) -> None:
     """Initiate Add Movie workflow with permission guard and audit logging."""
     async with get_session() as session:

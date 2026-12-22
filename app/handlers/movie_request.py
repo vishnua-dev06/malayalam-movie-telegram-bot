@@ -29,6 +29,8 @@ from app.keyboards.movie_request import (
 )
 from app.keyboards.navigation import BTN_MAIN_MENU, BTN_MOVIE_REQUESTS_ADMIN
 from app.services import movie_request_service
+from app.states.admin import AdminMgmtStates
+from app.states.catalogue import CatalogueStates
 from app.states.movie_request import AdminMovieRequestStates, MovieRequestStates
 from app.utils.validators import is_valid_release_year
 
@@ -280,7 +282,10 @@ async def show_admin_requests(message: Message, state: FSMContext, page: int = 1
     )
 
 
-@admin_router.message(F.text == BTN_MOVIE_REQUESTS_ADMIN, StateFilter(None))
+@admin_router.message(
+    F.text == BTN_MOVIE_REQUESTS_ADMIN,
+    StateFilter(None, CatalogueStates.MAIN_MENU, AdminMgmtStates),
+)
 async def handle_admin_movie_requests_entry(message: Message, state: FSMContext) -> None:
     await show_admin_requests(message, state, page=1)
 

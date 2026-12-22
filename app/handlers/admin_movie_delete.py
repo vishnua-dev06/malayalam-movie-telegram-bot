@@ -39,6 +39,7 @@ from app.keyboards.admin_menu import (
     get_movie_delete_success_keyboard,
 )
 from app.services import audit_service, movie_admin_service
+from app.states.admin import AdminMgmtStates
 from app.states.catalogue import CatalogueStates
 from app.states.movie import MovieDeleteStates
 
@@ -239,8 +240,28 @@ async def _render_search_results_page(
 # --- 1. Entrypoints ---
 
 
-@router.message(Command("deletemovie"), StateFilter(None, CatalogueStates.MAIN_MENU))
-@router.message(F.text == "🗑 Delete Movie", StateFilter(None, CatalogueStates.MAIN_MENU))
+@router.message(
+    Command("deletemovie"),
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
+@router.message(
+    F.text == "🗑 Delete Movie",
+    StateFilter(
+        None,
+        CatalogueStates.MAIN_MENU,
+        CatalogueStates.BROWSING_YEAR,
+        CatalogueStates.BROWSING_MOVIES,
+        CatalogueStates.HOW_TO_DOWNLOAD,
+        AdminMgmtStates,
+    ),
+)
 async def start_delete_movie(message: Message, state: FSMContext) -> None:
     """Initiate Delete Movie search workflow using ReplyKeyboardMarkup."""
     async with get_session() as session:
@@ -330,10 +351,16 @@ async def process_delete_search_query(message: Message, state: FSMContext) -> No
 async def process_delete_page_previous(message: Message, state: FSMContext) -> None:
     """Navigate to previous search results page."""
     data = await state.get_data()
-    query = data.get("search_query", "")
+    query = (data.get("search_query") or "").strip()
+    if not query:
+        await state.set_state(MovieDeleteStates.waiting_for_search_query)
+        await message.answer(
+            "⚠️ Search session expired. Please enter the movie title to search again:",
+            reply_markup=get_movie_delete_search_keyboard(),
+        )
+        return
     page = data.get("search_page", 1)
-
-    if page <= 1:
+    if not isinstance(page, int) or page <= 1:
         await message.answer("⚠️ You are already on the first page.")
         return
 
@@ -344,8 +371,17 @@ async def process_delete_page_previous(message: Message, state: FSMContext) -> N
 async def process_delete_page_next(message: Message, state: FSMContext) -> None:
     """Navigate to next search results page."""
     data = await state.get_data()
-    query = data.get("search_query", "")
+    query = (data.get("search_query") or "").strip()
+    if not query:
+        await state.set_state(MovieDeleteStates.waiting_for_search_query)
+        await message.answer(
+            "⚠️ Search session expired. Please enter the movie title to search again:",
+            reply_markup=get_movie_delete_search_keyboard(),
+        )
+        return
     page = data.get("search_page", 1)
+    if not isinstance(page, int) or page < 1:
+        page = 1
 
     await _render_search_results_page(message, state, query, page + 1)
 
@@ -481,7 +517,10 @@ async def process_delete_movie_selection(message: Message, state: FSMContext) ->
 # --- 6. Confirmation Execution Handler ---
 
 
-@router.message(F.text == BTN_CONFIRM_DELETE)
+@router.message(
+    F.text == BTN_CONFIRM_DELETE,
+    StateFilter(MovieDeleteStates.confirming, MovieDeleteStates.deleting),
+)
 async def process_confirm_delete_movie(message: Message, state: FSMContext) -> None:
     """Execute soft-delete after explicit admin confirmation.
 
@@ -586,33 +625,13 @@ async def process_confirm_delete_movie(message: Message, state: FSMContext) -> N
 # --- 7. Success Screen Actions ---
 
 
-@router.message(F.text == BTN_DELETE_ANOTHER)
+@router.message(
+    F.text == BTN_DELETE_ANOTHER,
+    StateFilter(None, CatalogueStates.MAIN_MENU),
+)
 async def process_delete_another_movie(message: Message, state: FSMContext) -> None:
     """Restart Delete Movie workflow from success screen."""
     await start_delete_movie(message, state)
-
-
-@router.message(F.text == BTN_ADMIN_DASHBOARD)
-async def process_delete_admin_dashboard(message: Message, state: FSMContext) -> None:
-    """Return to Admin Dashboard from success screen, clearing state."""
-    await state.clear()
-    async with get_session() as session:
-        admin = await guard_admin(message, session)
-        if admin is None:
-            return
-
-        role_display = admin.role.replace("_", " ").title()
-        welcome_text = (
-            "🔐 <b>Admin Control Panel</b>\n\n"
-            f"👤 <b>Identity:</b> <code>{admin.telegram_id}</code>\n"
-            f"🛡️ <b>Role:</b> <b>{role_display}</b>\n"
-            f"🟢 <b>Status:</b> Active\n\n"
-            "Select an administrative action below:"
-        )
-        await message.answer(
-            welcome_text,
-            reply_markup=get_admin_dashboard_keyboard(admin),
-        )
 
 
 # --- 8. Fallback for Unhandled Input in confirming ---
