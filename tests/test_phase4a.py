@@ -494,7 +494,7 @@ def test_admin_dashboard_keyboard_gating():
     assert isinstance(kb_owner, ReplyKeyboardMarkup)
     btns_owner = [btn.text for row in kb_owner.keyboard for btn in row]
     assert "👥 Admin Management" in btns_owner
-    assert "📂 Movie Management" in btns_owner
+    assert "↕️ Arrange Movies" in btns_owner
     assert "📊 Statistics" in btns_owner
     assert "🎬 Add Movie" in btns_owner
     assert "✏️ Edit Movie" in btns_owner
@@ -506,7 +506,7 @@ def test_admin_dashboard_keyboard_gating():
     assert isinstance(kb_admin, ReplyKeyboardMarkup)
     btns_admin = [btn.text for row in kb_admin.keyboard for btn in row]
     assert "👥 Admin Management" not in btns_admin
-    assert "📂 Movie Management" in btns_admin
+    assert "↕️ Arrange Movies" in btns_admin
     assert "📊 Statistics" in btns_admin
     assert "🎬 Add Movie" in btns_admin
     assert "✏️ Edit Movie" in btns_admin
@@ -518,7 +518,7 @@ def test_admin_dashboard_keyboard_gating():
     assert isinstance(kb_content, ReplyKeyboardMarkup)
     btns_content = [btn.text for row in kb_content.keyboard for btn in row]
     assert "👥 Admin Management" not in btns_content
-    assert "📂 Movie Management" in btns_content
+    assert "↕️ Arrange Movies" in btns_content
     assert "📊 Statistics" not in btns_content
     assert "🎬 Add Movie" in btns_content
     assert "✏️ Edit Movie" in btns_content

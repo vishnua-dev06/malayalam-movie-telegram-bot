@@ -15,7 +15,7 @@ from aiogram.types import Chat, Message, ReplyKeyboardMarkup, Update, User
 from app.core.constants import AdminRole
 from app.core.guards import UNAUTHORIZED_MESSAGE
 from app.handlers import setup_public_routers, setup_routers
-from app.keyboards.admin_menu import get_movie_management_keyboard
+from app.keyboards.admin_menu import get_admin_dashboard_keyboard
 from app.keyboards.navigation import (
     BTN_ARRANGE_MOVIES,
     BTN_GO_BACK,
@@ -172,9 +172,11 @@ async def env(mongomock_db):
             _detach_all(r)
 
 
-def test_movie_management_keyboard_includes_arrange_movies() -> None:
-    btns = _kb_texts(get_movie_management_keyboard())
-    assert BTN_ARRANGE_MOVIES in btns
+def test_admin_dashboard_includes_arrange_movies_without_movie_management() -> None:
+    for role in (AdminRole.OWNER.value, AdminRole.ADMIN.value, AdminRole.CONTENT_ADMIN.value):
+        btns = _kb_texts(get_admin_dashboard_keyboard(role))
+        assert BTN_ARRANGE_MOVIES in btns
+        assert "📂 Movie Management" not in btns
 
 
 @pytest.mark.asyncio
@@ -238,10 +240,10 @@ async def test_full_arrange_movies_flow_pagination_moves_and_done(env) -> None:
     assert (await sd(OWNER_ID))[0] == MovieArrangeStates.moving_movie.state
     assert "move buttons" in (replies[-1]["text"] or "").lower()
 
-    # Done returns to Movie Management and clears state
+    # Done returns to Admin Dashboard and clears state
     replies = await send(OWNER_ID, "✅ Done")
     assert (await sd(OWNER_ID))[0] is None
-    assert "Movie Management" in (replies[-1]["text"] or "")
+    assert "Admin Dashboard" in (replies[-1]["text"] or "")
 
 
 @pytest.mark.asyncio

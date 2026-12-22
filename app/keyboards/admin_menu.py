@@ -56,7 +56,7 @@ def get_admin_dashboard_keyboard(
         ])
         keyboard.append([
             KeyboardButton(text="🗑 Delete Movie"),
-            KeyboardButton(text="📂 Movie Management"),
+            KeyboardButton(text="↕️ Arrange Movies"),
         ])
         keyboard.append([
             KeyboardButton(text="📥 Pending Uploads"),

@@ -30,7 +30,6 @@ from app.keyboards.admin_menu import (
     get_movie_arrange_move_keyboard,
     get_movie_arrange_year_keyboard,
     get_movie_category_keyboard,
-    get_movie_management_keyboard,
 )
 from app.keyboards.movie_list import build_movie_button_map
 from app.keyboards.navigation import (
@@ -458,8 +457,8 @@ async def finish_arranging_movies(message: Message, state: FSMContext) -> None:
             return
         await state.clear()
         await message.answer(
-            "✅ <b>Movie order saved!</b> Returning to Movie Management:",
-            reply_markup=get_movie_management_keyboard(admin),
+            "✅ <b>Movie order saved!</b> Returning to Admin Dashboard:",
+            reply_markup=get_admin_dashboard_keyboard(role=admin.role),
         )
 
 
