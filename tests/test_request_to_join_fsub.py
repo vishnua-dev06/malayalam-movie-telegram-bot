@@ -685,6 +685,9 @@ async def test_fsub1_command_regression():
         )
     )
     bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status="administrator"))
+    bot.create_chat_invite_link = AsyncMock(
+        return_value=SimpleNamespace(invite_link="https://t.me/+test_fsub_ch1")
+    )
 
     try:
         with (
@@ -718,6 +721,9 @@ async def test_fsub2_command_regression():
         )
     )
     bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status="administrator"))
+    bot.create_chat_invite_link = AsyncMock(
+        return_value=SimpleNamespace(invite_link="https://t.me/+test_fsub_ch2")
+    )
 
     try:
         with (
@@ -758,15 +764,20 @@ async def test_missing_command_argument_shows_usage():
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_unfsub1_command():
+async def test_unfsub1_command(mongomock_db):
     """/unfsub1 removes Channel 1 configuration."""
     dp, root, bot, sent, callbacks = _setup_dp()
     session = InMemorySession()
 
-    # Pre-populate channel 1 config
-    session.store["fsub_channel_1_id"] = Setting(key="fsub_channel_1_id", value="-100111", description="Ch1 ID")
-    session.store["fsub_channel_1_title"] = Setting(key="fsub_channel_1_title", value="Ch1", description="Ch1 Title")
-    session.store["fsub_channel_1_url"] = Setting(key="fsub_channel_1_url", value="https://t.me/ch1", description="Ch1 URL")
+    # Pre-populate channel 1 config in mongomock_db
+    for k, v in (
+        ("fsub_channel_1_id", "-100111"),
+        ("fsub_channel_1_title", "Ch1"),
+        ("fsub_channel_1_url", "https://t.me/ch1"),
+    ):
+        await mongomock_db.settings.update_one(
+            {"key": k}, {"$set": {"key": k, "value": v}}, upsert=True
+        )
 
     try:
         with (
@@ -785,15 +796,20 @@ async def test_unfsub1_command():
 # ==============================================================================
 
 @pytest.mark.asyncio
-async def test_unfsub2_command():
+async def test_unfsub2_command(mongomock_db):
     """/unfsub2 removes Channel 2 configuration."""
     dp, root, bot, sent, callbacks = _setup_dp()
     session = InMemorySession()
 
-    # Pre-populate channel 2 config
-    session.store["fsub_channel_2_id"] = Setting(key="fsub_channel_2_id", value="-100222", description="Ch2 ID")
-    session.store["fsub_channel_2_title"] = Setting(key="fsub_channel_2_title", value="Ch2", description="Ch2 Title")
-    session.store["fsub_channel_2_url"] = Setting(key="fsub_channel_2_url", value="https://t.me/ch2", description="Ch2 URL")
+    # Pre-populate channel 2 config in mongomock_db
+    for k, v in (
+        ("fsub_channel_2_id", "-100222"),
+        ("fsub_channel_2_title", "Ch2"),
+        ("fsub_channel_2_url", "https://t.me/ch2"),
+    ):
+        await mongomock_db.settings.update_one(
+            {"key": k}, {"$set": {"key": k, "value": v}}, upsert=True
+        )
 
     try:
         with (

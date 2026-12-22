@@ -582,7 +582,7 @@ async def _handle_initial_action(
 
 @router.message(
     F.text.func(_is_confirm_existing_action),
-    StateFilter(None, PendingApprovalStates),
+    StateFilter("*"),
 )
 async def handle_confirm_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "✅ Confirm Existing Movie")
@@ -590,7 +590,7 @@ async def handle_confirm_existing_movie(message: Message, state: FSMContext) -> 
 
 @router.message(
     F.text.func(_is_review_movie_action),
-    StateFilter(None, PendingApprovalStates),
+    StateFilter("*"),
 )
 async def handle_review_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Review Movie")
@@ -598,7 +598,7 @@ async def handle_review_existing_movie(message: Message, state: FSMContext) -> N
 
 @router.message(
     F.text.func(_is_add_movie_action),
-    StateFilter(None, PendingApprovalStates),
+    StateFilter("*"),
 )
 async def handle_start_add_new_movie(message: Message, state: FSMContext) -> None:
     norm_txt = _normalize_btn_text(message.text)
@@ -612,7 +612,7 @@ async def handle_start_add_new_movie(message: Message, state: FSMContext) -> Non
 
 @router.message(
     F.text.func(_is_select_existing_action),
-    StateFilter(None, PendingApprovalStates),
+    StateFilter("*"),
 )
 async def handle_start_select_existing_movie(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "🔍 Select Existing Movie")
@@ -620,7 +620,7 @@ async def handle_start_select_existing_movie(message: Message, state: FSMContext
 
 @router.message(
     F.text.func(_is_reject_upload_action),
-    StateFilter(None, PendingApprovalStates),
+    StateFilter("*"),
 )
 async def handle_start_reject_upload(message: Message, state: FSMContext) -> None:
     await _handle_initial_action(message, state, "❌ Reject Upload")

@@ -337,9 +337,14 @@ class MongoSession:
                 vals = [group.get(key) for key in group_keys]
                 vals.append(item["count"])
                 rows.append(_Row(vals, keys))
-        elif is_count and isinstance(descriptions[0].get("expr"), Function) and descriptions[0]["expr"].clauses and isinstance(descriptions[0]["expr"].clauses[0], Function):
-            distinct_expr = descriptions[0]["expr"].clauses[0]
-            field = _name(distinct_expr.clauses[0])
+        elif (
+            is_count
+            and isinstance(descriptions[0].get("expr"), Function)
+            and bool(tuple(descriptions[0]["expr"].clauses))
+            and isinstance(tuple(descriptions[0]["expr"].clauses)[0], Function)
+        ):
+            distinct_expr = tuple(descriptions[0]["expr"].clauses)[0]
+            field = _name(tuple(distinct_expr.clauses)[0])
             grouped = await get_database()[table].aggregate([
                 {"$match": query}, {"$group": {"_id": f"${field}"}}, {"$count": "count"}
             ]).to_list(1)

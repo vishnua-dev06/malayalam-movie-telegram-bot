@@ -191,8 +191,10 @@ async def test_1_latest_movies_to_year_to_movie_list(router_factory) -> None:
         last = sent[-1]
         assert "Malayalam Movies" in (last["text"] or "")
         assert "year" in (last["text"] or "").lower()
+        rows = [[btn.text for btn in row] for row in last["reply_markup"].keyboard]
+        assert rows[-1] == [BTN_GO_BACK, BTN_MAIN_MENU]
+        assert sum(1 for r in rows if BTN_GO_BACK in r or BTN_MAIN_MENU in r) == 1
         btns = _keyboard_texts(last["reply_markup"])
-        assert [btns[0], btns[1]] == [BTN_GO_BACK, BTN_MAIN_MENU]
         assert "📅 2026" in btns
 
         # Press "📅 2026"
@@ -200,8 +202,10 @@ async def test_1_latest_movies_to_year_to_movie_list(router_factory) -> None:
         assert await storage.get_state(key) == CatalogueStates.BROWSING_MOVIES.state
         last = sent[-1]
         assert "2026" in (last["text"] or "")
+        rows = [[btn.text for btn in row] for row in last["reply_markup"].keyboard]
+        assert rows[-1] == [BTN_GO_BACK, BTN_MAIN_MENU]
+        assert sum(1 for r in rows if BTN_GO_BACK in r or BTN_MAIN_MENU in r) == 1
         btns = _keyboard_texts(last["reply_markup"])
-        assert [btns[0], btns[1]] == [BTN_GO_BACK, BTN_MAIN_MENU]
         assert "🎬 Premalu (2026)" in btns
     finally:
         restore()
@@ -220,11 +224,17 @@ async def test_2_on_year_screen_press_add_movie(router_factory) -> None:
         last = sent[-1]
         btns = _keyboard_texts(last["reply_markup"])
 
-        assert state == MovieAddStates.waiting_for_title.state, (
-            f"state={state!r}, reply={last['text']!r}, btns={btns!r}"
-        )
-        assert "Step 1/6: Title" in (last["text"] or "")
-        assert "❌ CANCEL" in btns
+        if router_factory is setup_public_routers:
+            assert state == CatalogueStates.MAIN_MENU.state
+            assert last["text"] == "This option is not available in this bot."
+            assert BTN_MALAYALAM_LATEST in btns
+            assert BTN_MALAYALAM_DUBBED in btns
+        else:
+            assert state == MovieAddStates.waiting_for_title.state, (
+                f"state={state!r}, reply={last['text']!r}, btns={btns!r}"
+            )
+            assert "Step 1/6: Title" in (last["text"] or "")
+            assert "❌ CANCEL" in btns
     finally:
         restore()
 
@@ -238,6 +248,12 @@ async def test_3_during_add_movie_send_admin_and_latest_movies(router_factory) -
         state_after_start = await storage.get_state(key)
         last_start = sent[-1]
         btns_start = _keyboard_texts(last_start["reply_markup"])
+        if router_factory is setup_public_routers:
+            assert state_after_start == CatalogueStates.MAIN_MENU.state
+            assert last_start["text"] == "This option is not available in this bot."
+            assert BTN_MALAYALAM_LATEST in btns_start
+            return
+
         assert state_after_start == MovieAddStates.waiting_for_title.state, (
             f"Add Movie failed to enter waiting_for_title: state={state_after_start!r}, "
             f"reply={last_start['text']!r}, btns={btns_start!r}"
@@ -245,35 +261,30 @@ async def test_3_during_add_movie_send_admin_and_latest_movies(router_factory) -
         assert "Step 1/6: Title" in (last_start["text"] or "")
         assert "❌ CANCEL" in btns_start
 
-        # Send "/admin" while waiting for movie title
+        # Send "/admin" while waiting for movie title -> cancels flow and opens Admin Control Panel
         await dp.feed_update(bot, _make_update(OWNER_ID, "/admin", 2))
         state_after_admin = await storage.get_state(key)
         data_after_admin = await storage.get_data(key)
         last_admin = sent[-1]
         btns_admin = _keyboard_texts(last_admin["reply_markup"])
-        assert data_after_admin.get("title") != "/admin", (
-            f"'/admin' was accepted as movie title! state={state_after_admin!r}, "
-            f"data={data_after_admin!r}, reply={last_admin['text']!r}, btns={btns_admin!r}"
-        )
-        assert state_after_admin == MovieAddStates.waiting_for_title.state, (
-            f"state={state_after_admin!r}, reply={last_admin['text']!r}, btns={btns_admin!r}"
-        )
-        assert "Title" in (last_admin["text"] or "")
-        assert "❌ CANCEL" in btns_admin
+        assert data_after_admin.get("title") != "/admin"
+        assert state_after_admin is None
+        assert "Admin Control Panel" in (last_admin["text"] or "")
+        assert "🎬 Add Movie" in btns_admin
 
-        # Send "🎬 Malayalam Latest Movies" while in Add Movie workflow
-        await dp.feed_update(bot, _make_update(OWNER_ID, BTN_MALAYALAM_LATEST, 3))
+        # Re-enter Add Movie, then send "🎬 Malayalam Latest Movies" -> cancels and opens year screen
+        await dp.feed_update(bot, _make_update(OWNER_ID, "🎬 Add Movie", 3))
+        assert await storage.get_state(key) == MovieAddStates.waiting_for_title.state
+
+        await dp.feed_update(bot, _make_update(OWNER_ID, BTN_MALAYALAM_LATEST, 4))
         state_after_latest = await storage.get_state(key)
         data_after_latest = await storage.get_data(key)
         last_latest = sent[-1]
         btns_latest = _keyboard_texts(last_latest["reply_markup"])
         assert data_after_latest.get("title") != BTN_MALAYALAM_LATEST
         assert data_after_latest.get("description") != BTN_MALAYALAM_LATEST
-        assert state_after_latest == MovieAddStates.waiting_for_title.state, (
-            f"state={state_after_latest!r}, reply={last_latest['text']!r}, btns={btns_latest!r}"
-        )
-        assert "menu button" in (last_latest["text"] or "").lower()
-        assert "❌ CANCEL" in btns_latest
+        assert state_after_latest == CatalogueStates.BROWSING_YEAR.state
+        assert "📅 2026" in btns_latest
     finally:
         restore()
 

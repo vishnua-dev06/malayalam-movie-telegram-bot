@@ -203,6 +203,45 @@ class _SessionCtx:
         return False
 
 
+@pytest.fixture(autouse=True)
+async def _seed_stage3_mongo_admin(mongomock_db):
+    """Ensure the Stage 3 test OWNER admin and categories exist in mongomock_db."""
+    now = datetime.now(timezone.utc)
+    await mongomock_db.admins.update_one(
+        {"telegram_id": 999001},
+        {
+            "$setOnInsert": {
+                "id": 1,
+                "telegram_id": 999001,
+                "role": AdminRole.OWNER.value,
+                "is_active": True,
+                "created_at": now,
+                "updated_at": now,
+            }
+        },
+        upsert=True,
+    )
+    for cat_id, name, slug, order in (
+        (2, "Malayalam Movies", "malayalam-movies", 1),
+        (3, "Malayalam Dubbed Movies", "malayalam-dubbed", 2),
+    ):
+        await mongomock_db.categories.update_one(
+            {"id": cat_id},
+            {
+                "$setOnInsert": {
+                    "id": cat_id,
+                    "name": name,
+                    "slug": slug,
+                    "is_active": True,
+                    "display_order": order,
+                    "created_at": now,
+                    "updated_at": now,
+                }
+            },
+            upsert=True,
+        )
+
+
 def _seed_session() -> tuple[Stage3InMemorySession, Admin, Category]:
     s = Stage3InMemorySession()
     admin = Admin(telegram_id=999001, role=AdminRole.OWNER.value, is_active=True)
