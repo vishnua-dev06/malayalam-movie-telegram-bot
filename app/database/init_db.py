@@ -156,8 +156,6 @@ async def seed_defaults() -> None:
             upsert=True,
         )
     defaults = {
-        SettingKey.DEFAULT_SEARCH_BOT_URL: (settings.DEFAULT_SEARCH_BOT_URL,
-            "Default Search Movie Bot URL used when a movie has no override"),
         SettingKey.MAIN_BOT_NAME: ("Malayalam Movie Catalogue", "Display name of the main bot"),
         SettingKey.CATALOGUE_PAGE_SIZE: (str(settings.CATALOGUE_PAGE_SIZE), "Movies shown per catalogue page"),
         SettingKey.MOVIES_PER_ROW: (str(settings.MOVIES_PER_ROW), "Movie buttons per row (design: 2)"),

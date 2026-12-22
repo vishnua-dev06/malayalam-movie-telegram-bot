@@ -77,7 +77,6 @@ def test_catalogue_defaults(valid_env) -> None:
     settings = get_settings()
     assert settings.MOVIES_PER_ROW == 2
     assert settings.CATALOGUE_PAGE_SIZE == 20
-    assert settings.DEFAULT_SEARCH_BOT_URL.startswith("https://t.me/")
 
 
 def test_production_requires_encryption_key(monkeypatch: pytest.MonkeyPatch, valid_env) -> None:

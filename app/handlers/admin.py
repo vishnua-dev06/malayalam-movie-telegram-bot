@@ -411,7 +411,6 @@ async def show_admin_settings(message: Message, state: FSMContext) -> None:
             f"• <b>Log Level:</b> <code>{html.escape(str(settings.LOG_LEVEL))}</code>\n"
             f"• <b>Catalogue Page Size:</b> <code>{settings.CATALOGUE_PAGE_SIZE}</code>\n"
             f"• <b>Movies Per Row:</b> <code>{settings.MOVIES_PER_ROW}</code>\n"
-            f"• <b>Search Bot URL:</b> <code>{html.escape(str(settings.DEFAULT_SEARCH_BOT_URL))}</code>\n"
             f"• <b>Owner Initialized:</b> {owner_status}\n\n"
             "<i>Secrets and tokens are strictly hidden for security.</i>"
         )

@@ -63,7 +63,6 @@ class Settings(BaseSettings):
     TOKEN_ENCRYPTION_KEY: str = ""
 
     # --- Catalogue defaults (seeded into settings table) ---
-    DEFAULT_SEARCH_BOT_URL: str = "https://t.me/MovieSearchBot"
     MOVIES_PER_ROW: int = 2
     CATALOGUE_PAGE_SIZE: int = 20
     MEDIA_DELIVERY_CAPTION: str = "JOIN NOW : @MALLUGROUP"

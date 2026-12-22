@@ -35,7 +35,6 @@ class ActionType(StrEnum):
 
 # Well-known settings-table keys (seeded at init, editable at runtime).
 class SettingKey(StrEnum):
-    DEFAULT_SEARCH_BOT_URL = "default_search_bot_url"
     MAIN_BOT_NAME = "main_bot_name"
     CATALOGUE_PAGE_SIZE = "catalogue_page_size"
     MOVIES_PER_ROW = "movies_per_row"
