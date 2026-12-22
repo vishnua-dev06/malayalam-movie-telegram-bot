@@ -117,7 +117,7 @@ async def get_movies_by_category_and_year(
 ) -> PaginationResult:
     return await _run_paginated_movie_query(
         session, filter={"category_id": category_id, "release_year": year, "is_active": True},
-        order_by=[("display_order", 1), ("id", 1)], page=page, page_size=page_size,
+        order_by=[("display_order", 1), ("id", -1)], page=page, page_size=page_size,
     )
 
 

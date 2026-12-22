@@ -436,6 +436,11 @@ async def update_movie(
                 changed_fields["category_id"] = {"old": movie.category_id, "new": new_cat_id}
                 movie.category_id = new_cat_id
 
+        # Reset display_order when moving a movie to another category or year
+        if ("release_year" in changed_fields or "category_id" in changed_fields) and movie.display_order != 0:
+            changed_fields["display_order"] = {"old": movie.display_order, "new": 0}
+            movie.display_order = 0
+
         # Poster
         poster_action = data.get("poster_action", "keep")
         if poster_action == "replace" and "poster_file_id" in data:
