@@ -15,12 +15,74 @@ from app.keyboards.navigation import (
 )
 from app.services.catalogue_service import PaginationResult
 
+MAX_SCROLL_PAGE_SIZE = 250
+
+
+def title_row_limit(title: str) -> int:
+    """Return max buttons allowed in a row for a movie title.
+
+    - up to 10 chars -> max 3 per row
+    - 11 to 22 chars -> max 2 per row
+    - longer than 22 -> 1 per row
+    """
+    length = len((title or "").strip())
+    if length <= 10:
+        return 3
+    if length <= 22:
+        return 2
+    return 1
+
+
+def layout_movie_rows(
+    pairs: Sequence[tuple[str, Movie]],
+) -> list[list[tuple[str, Movie]]]:
+    """Pack ordered (label, movie) pairs into rows using each row's longest title limit."""
+    rows: list[list[tuple[str, Movie]]] = []
+    current_row: list[tuple[str, Movie]] = []
+    current_limit = 3
+
+    for item in pairs:
+        _, movie = item
+        item_limit = title_row_limit(movie.title)
+        if not current_row:
+            current_row = [item]
+            current_limit = item_limit
+            continue
+
+        new_limit = min(current_limit, item_limit)
+        if len(current_row) < new_limit:
+            current_row.append(item)
+            current_limit = new_limit
+        else:
+            rows.append(current_row)
+            current_row = [item]
+            current_limit = item_limit
+
+    if current_row:
+        rows.append(current_row)
+    return rows
+
 
 def format_movie_button_label(
     movie: Movie,
     existing_labels: set[str] | None = None,
 ) -> str:
-    """Format an unambiguous, readable Reply Keyboard label for a movie."""
+    """Format a unique Reply Keyboard label for a movie (no year, keeps 🎬 prefix)."""
+    title = movie.title.strip()
+    if len(title) > 38:
+        title = title[:35] + "..."
+    label = f"🎬 {title}"
+
+    if existing_labels and label in existing_labels:
+        label = f"{label} [#{movie.id}]"
+    return label
+
+
+def format_legacy_movie_button_label(
+    movie: Movie,
+    existing_labels: set[str] | None = None,
+) -> str:
+    """Format the legacy label including release year (for backward compatibility)."""
     title = movie.title.strip()
     if len(title) > 38:
         title = title[:35] + "..."
@@ -49,6 +111,17 @@ def build_movie_button_map(
     return pairs, mapping
 
 
+def build_legacy_movie_button_map(movies: Sequence[Movie]) -> dict[str, int]:
+    """Build lookup map for old year-suffixed buttons so stale keyboards still work."""
+    mapping: dict[str, int] = {}
+    seen: set[str] = set()
+    for movie in movies:
+        label = format_legacy_movie_button_label(movie, seen)
+        seen.add(label)
+        mapping[label] = movie.id
+    return mapping
+
+
 def get_movie_list_keyboard(
     pagination: PaginationResult,
     category_slug: str = "",
@@ -59,22 +132,17 @@ def get_movie_list_keyboard(
     """Create ReplyKeyboardMarkup for category/year movie list.
 
     Layout:
-    - Movie rows: Movie buttons (2 per row)
-    - Pagination row (if >1 page): [⬅️ Previous Page] / [➡️ Next Page]
+    - Movie rows packed by title length via layout_movie_rows
+    - Pagination row ONLY if total_pages > 1 (>250 movies)
     - Single navigation row at bottom: [⬅️ Go Back] [🏠 Main Menu]
     """
-    per_row = max(1, min(movies_per_row, 3))
     if pairs is None:
         pairs, _ = build_movie_button_map(pagination.items)
 
-    keyboard: list[list[KeyboardButton]] = []
-
-    row: list[KeyboardButton] = []
-    for i, (label, _) in enumerate(pairs):
-        row.append(KeyboardButton(text=label))
-        if len(row) == per_row or i == len(pairs) - 1:
-            keyboard.append(row)
-            row = []
+    keyboard: list[list[KeyboardButton]] = [
+        [KeyboardButton(text=label) for label, _ in row]
+        for row in layout_movie_rows(pairs)
+    ]
 
     if pagination.total_pages > 1:
         pagination_row: list[KeyboardButton] = []

@@ -770,15 +770,13 @@ def get_movie_arrange_grid_keyboard(
     total_pages: int = 1,
     movies_per_row: int = 2,
 ) -> ReplyKeyboardMarkup:
-    """Reply keyboard displaying movies laid out like the user catalogue list."""
-    per_row = max(1, min(movies_per_row, 3))
-    keyboard: list[list[KeyboardButton]] = []
-    row: list[KeyboardButton] = []
-    for i, (label, _) in enumerate(pairs):
-        row.append(KeyboardButton(text=label))
-        if len(row) == per_row or i == len(pairs) - 1:
-            keyboard.append(row)
-            row = []
+    """Reply keyboard displaying movies laid out via the shared layout_movie_rows."""
+    from app.keyboards.movie_list import layout_movie_rows
+
+    keyboard: list[list[KeyboardButton]] = [
+        [KeyboardButton(text=label) for label, _ in row]
+        for row in layout_movie_rows(pairs)
+    ]
 
     if total_pages > 1:
         pagination_row: list[KeyboardButton] = []

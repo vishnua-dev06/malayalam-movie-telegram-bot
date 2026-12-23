@@ -31,7 +31,12 @@ from app.keyboards.admin_menu import (
     get_movie_arrange_year_keyboard,
     get_movie_category_keyboard,
 )
-from app.keyboards.movie_list import build_movie_button_map
+from app.keyboards.movie_list import (
+    MAX_SCROLL_PAGE_SIZE,
+    build_legacy_movie_button_map,
+    build_movie_button_map,
+    layout_movie_rows,
+)
 from app.keyboards.navigation import (
     BTN_ARRANGE_MOVIES,
     BTN_NEXT_PAGE,
@@ -45,7 +50,7 @@ from app.states.movie import MovieArrangeStates
 logger = get_logger(__name__)
 router = Router(name="admin_movie_arrange")
 
-MAX_ARRANGE_PAGE_SIZE = 10
+MAX_ARRANGE_PAGE_SIZE = MAX_SCROLL_PAGE_SIZE
 
 _MOVE_BUTTON_TO_ACTION = {
     "◀️ Left": "left",
@@ -93,18 +98,21 @@ def _format_grid_text(
     per_row: int,
     selected_movie_id: int | None = None,
 ) -> str:
-    """Format the movie order grid as plain HTML lines with 👉 before selected movie."""
+    """Format the movie order grid using the real shared layout rows."""
+    pairs = [(mv.title, mv) for mv in movies]
+    rows = layout_movie_rows(pairs)
     lines: list[str] = []
-    row_items: list[str] = []
-    for idx, mv in enumerate(movies):
-        title = html.escape(mv.title.strip())
-        if len(title) > 22:
-            title = title[:19] + "..."
-        marker = "👉 " if selected_movie_id is not None and mv.id == selected_movie_id else ""
-        row_items.append(f"{marker}{idx + 1}. {title}")
-        if len(row_items) == per_row or idx == len(movies) - 1:
-            lines.append("  |  ".join(row_items))
-            row_items = []
+    pos = 1
+    for row in rows:
+        row_items: list[str] = []
+        for _, mv in row:
+            title = html.escape(mv.title.strip())
+            if len(title) > 22:
+                title = title[:19] + "..."
+            marker = "👉 " if selected_movie_id is not None and mv.id == selected_movie_id else ""
+            row_items.append(f"{marker}{pos}. {title}")
+            pos += 1
+        lines.append("  |  ".join(row_items))
     return "\n".join(lines)
 
 
@@ -197,12 +205,12 @@ async def _prompt_movie_grid(
     )
     await state.set_state(MovieArrangeStates.selecting_movie)
 
-    header = (
-        f"↕️ <b>Arrange Movies — {html.escape(category_name)} ({year})</b>"
-        f"\nPage {page}/{total_pages} — {len(movies)} movies\n\n"
-        f"{_format_grid_text(page_movies, per_row)}\n\n"
-        "Tap a movie below to move it:"
-    )
+    header = f"↕️ <b>Arrange Movies — {html.escape(category_name)} ({year})</b>"
+    if total_pages > 1:
+        header += f"\nPage {page}/{total_pages} — {len(movies)} movies"
+    else:
+        header += f"\n{len(movies)} movies"
+    header += f"\n\n{_format_grid_text(page_movies, per_row)}\n\nTap a movie below to move it:"
     await message.answer(
         header,
         reply_markup=get_movie_arrange_grid_keyboard(
@@ -432,7 +440,11 @@ async def select_movie_to_arrange(message: Message, state: FSMContext) -> None:
         year = data.get("arrange_year")
         page = int(data.get("arrange_page") or 1)
 
-        movie_id = movie_map.get((message.text or "").strip())
+        text = (message.text or "").strip()
+        movie_id = movie_map.get(text)
+        if movie_id is None and cat_id and year and text.startswith("🎬 "):
+            movies, _ = await _load_fresh_movies_and_per_row(int(cat_id), int(year))
+            movie_id = build_legacy_movie_button_map(movies).get(text)
         if movie_id is None or not cat_id or not year:
             if not cat_id or not year:
                 await _prompt_category_step(message, state, session, admin)

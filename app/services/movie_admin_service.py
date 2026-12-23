@@ -675,10 +675,48 @@ async def move_movie(
         target_idx = max(0, current_idx - 1)
     elif norm_action == "right":
         target_idx = min(last_idx, current_idx + 1)
-    elif norm_action == "up":
-        target_idx = max(0, current_idx - movies_per_row)
-    elif norm_action == "down":
-        target_idx = min(last_idx, current_idx + movies_per_row)
+    elif norm_action in {"up", "down"}:
+        from app.keyboards.movie_list import layout_movie_rows
+
+        pairs = [
+            (str(d["title"]), Movie(id=int(d["id"]), title=str(d["title"])))
+            for d in docs
+        ]
+        rows = layout_movie_rows(pairs)
+        flat_index_by_id = {int(d["id"]): i for i, d in enumerate(docs)}
+        row_idx = col_idx = 0
+        for r_i, row in enumerate(rows):
+            for c_i, (_, mv) in enumerate(row):
+                if mv.id == int(movie_id):
+                    row_idx, col_idx = r_i, c_i
+                    break
+
+        if norm_action == "up":
+            if row_idx == 0:
+                target_idx = 0
+            else:
+                src_len = len(rows[row_idx])
+                dst_row = rows[row_idx - 1]
+                dst_len = len(dst_row)
+                src_center = (col_idx + 0.5) / src_len
+                best_col = min(
+                    range(dst_len),
+                    key=lambda j: (abs((j + 0.5) / dst_len - src_center), abs(j - col_idx)),
+                )
+                target_idx = flat_index_by_id[dst_row[best_col][1].id]
+        else:  # down
+            if row_idx == len(rows) - 1:
+                target_idx = last_idx
+            else:
+                src_len = len(rows[row_idx])
+                dst_row = rows[row_idx + 1]
+                dst_len = len(dst_row)
+                src_center = (col_idx + 0.5) / src_len
+                best_col = min(
+                    range(dst_len),
+                    key=lambda j: (abs((j + 0.5) / dst_len - src_center), abs(j - col_idx)),
+                )
+                target_idx = flat_index_by_id[dst_row[best_col][1].id]
     else:  # top
         target_idx = 0
 
