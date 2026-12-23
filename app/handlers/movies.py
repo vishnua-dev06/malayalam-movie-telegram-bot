@@ -12,7 +12,12 @@ from aiogram.types import Message
 
 from app.core.logging import get_logger
 from app.database.connection import get_session
-from app.keyboards.movie_list import build_movie_button_map, get_movie_list_keyboard
+from app.keyboards.movie_list import (
+    MAX_SCROLL_PAGE_SIZE,
+    build_legacy_movie_button_map,
+    build_movie_button_map,
+    get_movie_list_keyboard,
+)
 from app.keyboards.navigation import (
     BTN_BACK,
     BTN_CANCEL,
@@ -37,7 +42,7 @@ from app.states.catalogue import CatalogueStates, NavigationContext
 logger = get_logger(__name__)
 router = Router(name="movies")
 
-MAX_REPLY_PAGE_SIZE = 10
+MAX_REPLY_PAGE_SIZE = MAX_SCROLL_PAGE_SIZE
 TELEGRAM_CAPTION_LIMIT = 1024
 
 
@@ -112,8 +117,8 @@ async def show_movies(
 
     try:
         async with get_session() as session:
-            cfg_page_size, movies_per_row = await get_catalogue_display_settings(session)
-            page_size = min(cfg_page_size, MAX_REPLY_PAGE_SIZE)
+            _, movies_per_row = await get_catalogue_display_settings(session)
+            page_size = MAX_REPLY_PAGE_SIZE
             pagination = await get_movies_by_category_and_year(
                 session, nav.category_id, nav.year, page, page_size
             )
@@ -348,7 +353,7 @@ async def handle_movies_back_to_years(message: Message, state: FSMContext) -> No
     F.text.in_({BTN_PREV_PAGE, BTN_NEXT_PAGE}),
 )
 async def handle_movies_pagination(message: Message, state: FSMContext) -> None:
-    """Paginate category/year movie list via Reply Keyboard buttons."""
+    """Paginate when >250 movies, or show the full list for old Next/Previous buttons."""
     data = await state.get_data()
     nav = NavigationContext.from_dict(data)
     target_page = max(1, nav.page - 1) if message.text == BTN_PREV_PAGE else nav.page + 1
@@ -357,12 +362,23 @@ async def handle_movies_pagination(message: Message, state: FSMContext) -> None:
 
 @router.message(StateFilter(CatalogueStates.BROWSING_MOVIES), F.text)
 async def handle_movie_selection(message: Message, state: FSMContext) -> None:
-    """Validate selected movie button and immediately deliver poster + all files."""
+    """Validate selected movie button (including legacy year-suffixed labels) and deliver."""
     text = (message.text or "").strip()
     data = await state.get_data()
     nav = NavigationContext.from_dict(data)
 
     movie_id = nav.displayed_movies.get(text)
+    if movie_id is None and nav.category_id and nav.year and text.startswith("🎬 "):
+        try:
+            async with get_session() as session:
+                all_movies = await get_movies_by_category_and_year(
+                    session, nav.category_id, nav.year, nav.page, MAX_REPLY_PAGE_SIZE
+                )
+            legacy_map = build_legacy_movie_button_map(all_movies.items)
+            movie_id = legacy_map.get(text)
+        except Exception as exc:
+            logger.warning("Failed legacy movie button lookup: %s", exc)
+
     if movie_id is None:
         if not nav.category_id or not nav.year:
             from app.handlers.menu import return_to_main_menu

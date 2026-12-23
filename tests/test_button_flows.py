@@ -206,7 +206,7 @@ async def test_1_latest_movies_to_year_to_movie_list(router_factory) -> None:
         assert rows[-1] == [BTN_GO_BACK, BTN_MAIN_MENU]
         assert sum(1 for r in rows if BTN_GO_BACK in r or BTN_MAIN_MENU in r) == 1
         btns = _keyboard_texts(last["reply_markup"])
-        assert "🎬 Premalu (2026)" in btns
+        assert "🎬 Premalu" in btns
     finally:
         restore()
 

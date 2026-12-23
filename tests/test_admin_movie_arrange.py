@@ -194,15 +194,15 @@ async def test_full_arrange_movies_flow_pagination_moves_and_done(env) -> None:
     assert "📅 2026" in year_btns
     assert "📅 2020" not in year_btns
 
-    # Year -> Page 1 movie grid (10 of 12, has Next Page)
+    # Year -> all 12 movies on 1 scrollable keyboard (3 per row, no Next Page, no year in labels)
     replies = await send(OWNER_ID, "📅 2026")
     assert (await sd(OWNER_ID))[0] == MovieArrangeStates.selecting_movie.state
-    assert BTN_NEXT_PAGE in _kb_texts(replies[-1]["reply_markup"])
+    grid_btns = _kb_texts(replies[-1]["reply_markup"])
+    assert BTN_NEXT_PAGE not in grid_btns
+    assert "🎬 Film 1" in grid_btns
 
-    # Paginate to Page 2 -> select Film 1
-    replies = await send(OWNER_ID, BTN_NEXT_PAGE)
-    assert "Page 2/2" in (replies[-1]["text"] or "")
-    replies = await send(OWNER_ID, "🎬 Film 1 (2026)")
+    # Select Film 1 (also verify move controls)
+    replies = await send(OWNER_ID, "🎬 Film 1")
     assert (await sd(OWNER_ID))[0] == MovieArrangeStates.moving_movie.state
     assert "👉 12. Film 1" in (replies[-1]["text"] or "")
     move_btns = _kb_texts(replies[-1]["reply_markup"])
@@ -213,15 +213,15 @@ async def test_full_arrange_movies_flow_pagination_moves_and_done(env) -> None:
     replies = await send(OWNER_ID, "◀️ Left")
     assert "👉 11. Film 1" in (replies[-1]["text"] or "")
 
-    # Move Up (11 -> 9)
+    # Move Up (row 3 col 1 of 3 -> row 2 col 1 = pos 8)
     replies = await send(OWNER_ID, "🔼 Up")
+    assert "👉 8. Film 1" in (replies[-1]["text"] or "")
+
+    # Move Right (8 -> 9)
+    replies = await send(OWNER_ID, "▶️ Right")
     assert "👉 9. Film 1" in (replies[-1]["text"] or "")
 
-    # Move Right (9 -> 10)
-    replies = await send(OWNER_ID, "▶️ Right")
-    assert "👉 10. Film 1" in (replies[-1]["text"] or "")
-
-    # Move Down (10 -> 12)
+    # Move Down (9 -> 12)
     replies = await send(OWNER_ID, "🔽 Down")
     assert "👉 12. Film 1" in (replies[-1]["text"] or "")
 

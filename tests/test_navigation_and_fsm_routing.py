@@ -141,7 +141,7 @@ async def test_category_year_movie_list_pagination_and_back_preserve_context():
             await dp.feed_update(bot, _msg(uid, "📅 2026", 2))
             assert await ctx.get_state() == CatalogueStates.BROWSING_MOVIES.state
             assert (await ctx.get_data())["page"] == 1
-            assert "🎬 Movie One (2026)" in (await ctx.get_data())["displayed_movies"]
+            assert "🎬 Movie One" in (await ctx.get_data())["displayed_movies"]
 
             await dp.feed_update(bot, _msg(uid, BTN_NEXT_PAGE, 3))
             assert (await ctx.get_data())["page"] == 2

@@ -51,7 +51,7 @@ class _FakeBotSession:
     ) -> Message:
         entry = {
             "method": type(method).__name__,
-            "text": getattr(method, "text", None),
+            "text": getattr(method, "text", None) or getattr(method, "caption", None),
             "reply_markup": getattr(method, "reply_markup", None),
         }
         self._sent.append(entry)
