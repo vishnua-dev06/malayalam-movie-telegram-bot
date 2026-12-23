@@ -319,3 +319,78 @@ async def test_arrange_moves_follow_real_mixed_length_rows(mongomock_db) -> None
         ok, _, order = await movie_admin_service.move_movie(session, OWNER_ID, 1, 2026, 5, "up")
         assert ok is True
         assert order == [10, 9, 7, 6, 5, 8]
+
+
+@pytest.mark.asyncio
+async def test_user_reply_keyboard_has_no_year_across_all_paths(mongomock_db) -> None:
+    """Verify real ReplyKeyboardMarkup never contains (2026) on first open, Go Back, old button, or clone mode."""
+    from app.handlers import setup_public_routers
+
+    await _seed_base(mongomock_db)
+    now = datetime.now(UTC)
+    await mongomock_db.movies.insert_many(
+        [
+            {"id": 1, "title": "Premalu", "release_year": 2026, "category_id": 1, "is_active": True, "display_order": 0, "created_at": now, "updated_at": now},
+            {"id": 2, "title": "Premalu", "release_year": 2026, "category_id": 1, "is_active": True, "display_order": 0, "created_at": now, "updated_at": now},
+            {"id": 3, "title": "Aadu 3", "release_year": 2026, "category_id": 1, "is_active": True, "display_order": 0, "created_at": now, "updated_at": now},
+        ]
+    )
+    catalogue_service.clear_catalogue_cache()
+
+    def _assert_clean_movie_buttons(reply_markup: Any) -> list[str]:
+        assert isinstance(reply_markup, ReplyKeyboardMarkup)
+        movie_btns = [b for b in _flat(reply_markup) if b.startswith("🎬 ")]
+        assert len(movie_btns) == 3
+        for label in movie_btns:
+            assert "(2026)" not in label
+        assert "🎬 Aadu 3" in movie_btns
+        assert "🎬 Premalu" in movie_btns
+        assert "🎬 Premalu [#1]" in movie_btns
+        assert len(set(movie_btns)) == 3
+        assert _rows(reply_markup)[-1] == [BTN_GO_BACK, BTN_MAIN_MENU]
+        return movie_btns
+
+    for is_public in (False, True):
+        sent: list[dict[str, Any]] = []
+        bot = Bot(
+            token=BOT_TOKEN,
+            session=_FakeBotSession(sent),
+            default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        )
+        setattr(bot, "_public_clone", is_public)
+        storage = MongoFSMStorage()
+        dp = Dispatcher(storage=storage)
+        root = setup_public_routers() if is_public else setup_routers()
+        dp.include_router(root)
+        seq = {"n": 1}
+
+        async def send(text: str) -> list[dict[str, Any]]:
+            sent.clear()
+            uid = seq["n"]
+            seq["n"] += 1
+            await dp.feed_update(bot, _make_update(USER_ID, text, uid))
+            return list(sent)
+
+        try:
+            # 1. First open
+            await send(BTN_MALAYALAM_LATEST)
+            replies = await send("📅 2026")
+            _assert_clean_movie_buttons(replies[-1]["reply_markup"])
+
+            # 2. Go Back -> reopen year
+            await send(BTN_GO_BACK)
+            replies = await send("📅 2026")
+            _assert_clean_movie_buttons(replies[-1]["reply_markup"])
+
+            # 3. Old Next Page button -> redraws clean keyboard without year
+            replies = await send(BTN_NEXT_PAGE)
+            _assert_clean_movie_buttons(replies[-1]["reply_markup"])
+
+            # 4. Old button with year still works and does not show a (2026) keyboard
+            replies = await send("🎬 Aadu 3 (2026)")
+            for r in replies:
+                if isinstance(r["reply_markup"], ReplyKeyboardMarkup):
+                    for b in _flat(r["reply_markup"]):
+                        assert "(2026)" not in b
+        finally:
+            _detach_all(root)
